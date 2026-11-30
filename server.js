@@ -20,7 +20,7 @@ const pool = new Pool({
   max: 5
 });
 
-// Health check
+// HEALTH CHECK
 app.get("/", (req, res) => {
   res.json({
     app: "AMANA HUB",
@@ -29,7 +29,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// Test database connection
+// DATABASE STATUS
 app.get("/api/db/status", async (req, res) => {
   try {
     const result = await pool.query(
@@ -41,6 +41,7 @@ app.get("/api/db/status", async (req, res) => {
       database: "Connected",
       time: result.rows[0].database_time
     });
+
   } catch (error) {
     console.error("Database connection error:", error.message);
 
@@ -49,6 +50,7 @@ app.get("/api/db/status", async (req, res) => {
     });
   }
 });
+
 // VERIFY PI USER
 app.get("/api/auth/verify", async (req, res) => {
   try {
@@ -69,12 +71,14 @@ app.get("/api/auth/verify", async (req, res) => {
     const data = await response.json();
 
     res.status(response.status).json(data);
+
   } catch (error) {
     res.status(500).json({
       error: error.message
     });
   }
 });
+
 // VERIFY AMANA HUB ADMIN
 async function verifyAdmin(req, res) {
   try {
@@ -115,9 +119,12 @@ async function verifyAdmin(req, res) {
     return true;
 
   } catch (error) {
+    console.error("Admin verification error:", error.message);
+
     res.status(500).json({
       error: "Admin verification failed"
     });
+
     return false;
   }
 }
@@ -155,42 +162,6 @@ app.get("/api/admin/agents/applications", async (req, res) => {
 
     res.status(500).json({
       error: "Failed to retrieve applications"
-    });
-  }
-});
-// GET AGENT SALES - ADMIN ONLY
-app.get("/api/admin/agents/sales", async (req, res) => {
-  try {
-    const isAdmin = await verifyAdmin(req, res);
-
-    if (!isAdmin) return;
-
-    const result = await pool.query(
-      `SELECT
-        id,
-        pi_user_id,
-        pi_username,
-        product_id,
-        product_name,
-        quantity,
-        sales_value,
-        commission,
-        status,
-        created_at
-      FROM agent_sales
-      ORDER BY created_at DESC`
-    );
-
-    res.json({
-      success: true,
-      sales: result.rows
-    });
-
-  } catch (error) {
-    console.error("Admin sales error:", error.message);
-
-    res.status(500).json({
-      error: "Failed to retrieve agent sales"
     });
   }
 });
@@ -285,7 +256,8 @@ app.post("/api/agents/applications", async (req, res) => {
     });
   }
 });
-// APPROVE OR REJECT AGENT APPLICATION - ADMIN ONLY
+
+// APPROVE OR REJECT AGENT APPLICATION
 app.patch("/api/admin/agents/applications/:id/status", async (req, res) => {
   try {
     const isAdmin = await verifyAdmin(req, res);
@@ -330,7 +302,8 @@ app.patch("/api/admin/agents/applications/:id/status", async (req, res) => {
     });
   }
 });
-// Approve Pi payment
+
+// APPROVE PI PAYMENT
 app.post("/api/payments/approve", async (req, res) => {
   try {
     if (!PI_API_KEY) {
@@ -360,6 +333,7 @@ app.post("/api/payments/approve", async (req, res) => {
     const data = await response.json();
 
     res.status(response.status).json(data);
+
   } catch (error) {
     res.status(500).json({
       error: error.message
@@ -367,7 +341,7 @@ app.post("/api/payments/approve", async (req, res) => {
   }
 });
 
-// Complete Pi payment
+// COMPLETE PI PAYMENT
 app.post("/api/payments/complete", async (req, res) => {
   try {
     if (!PI_API_KEY) {
@@ -401,17 +375,16 @@ app.post("/api/payments/complete", async (req, res) => {
     const data = await response.json();
 
     res.status(response.status).json(data);
+
   } catch (error) {
     res.status(500).json({
       error: error.message
     });
   }
 });
-
 // SUBMIT AGENT SALE - SAVE TO NEON
 app.post("/api/agents/sales", async (req, res) => {
   try {
-    // Verify Pi user
     const authHeader = req.headers.authorization;
 
     if (!authHeader) {
@@ -440,7 +413,6 @@ app.post("/api/agents/sales", async (req, res) => {
       });
     }
 
-    // Check approved agent
     const agent = await pool.query(
       `SELECT id
        FROM agent_applications
@@ -456,7 +428,6 @@ app.post("/api/agents/sales", async (req, res) => {
       });
     }
 
-    // Validate product and quantity
     const { productId, quantity } = req.body;
 
     const products = {
@@ -474,14 +445,12 @@ app.post("/api/agents/sales", async (req, res) => {
       });
     }
 
-    // Calculate commission on server
     const commission = kg * 300;
 
     const saleId =
       "SALE-" + Date.now() + "-" +
       Math.floor(Math.random() * 100000);
 
-    // Save sale to Neon
     const result = await pool.query(
       `INSERT INTO agent_sales
       (
@@ -522,16 +491,18 @@ app.post("/api/agents/sales", async (req, res) => {
     });
   }
 });
+
 // GET ALL AGENT SALES - ADMIN ONLY
 app.get("/api/admin/agents/sales", async (req, res) => {
   try {
+    const isAdmin = await verifyAdmin(req, res);
 
-    const authorized = await verifyAdmin(req, res);
-    if (!authorized) return;
+    if (!isAdmin) return;
 
     const result = await pool.query(
       `SELECT
         id,
+        pi_user_id,
         pi_username,
         product_id,
         product_name,
@@ -540,8 +511,8 @@ app.get("/api/admin/agents/sales", async (req, res) => {
         commission,
         status,
         created_at
-       FROM agent_sales
-       ORDER BY created_at DESC`
+      FROM agent_sales
+      ORDER BY created_at DESC`
     );
 
     res.json({
@@ -550,20 +521,19 @@ app.get("/api/admin/agents/sales", async (req, res) => {
     });
 
   } catch (error) {
-
-    console.error("Get agent sales error:", error.message);
+    console.error("Admin sales error:", error.message);
 
     res.status(500).json({
-      error: "Failed to load agent sales"
+      error: "Failed to retrieve agent sales"
     });
-
   }
 });
+
 // APPROVE OR REJECT AGENT SALE - ADMIN ONLY
 app.patch("/api/admin/agents/sales/:id/status", async (req, res) => {
   try {
-
     const isAdmin = await verifyAdmin(req, res);
+
     if (!isAdmin) return;
 
     const saleId = req.params.id;
@@ -598,15 +568,14 @@ app.patch("/api/admin/agents/sales/:id/status", async (req, res) => {
     });
 
   } catch (error) {
-
     console.error("Agent sale status update error:", error.message);
 
     res.status(500).json({
       error: "Failed to update agent sale status"
     });
-
   }
 });
+
 // GET MY AGENT SALES
 app.get("/api/agents/sales", async (req, res) => {
   try {
@@ -667,6 +636,215 @@ app.get("/api/agents/sales", async (req, res) => {
     });
   }
 });
+
+// ======================================
+// AMANA HUB - PRODUCT MANAGEMENT API
+// ======================================
+
+// GET ACTIVE PRODUCTS - PUBLIC
+app.get("/api/products", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT *
+       FROM products
+       WHERE active = TRUE
+       ORDER BY created_at DESC`
+    );
+
+    res.json({
+      success: true,
+      products: result.rows
+    });
+
+  } catch (error) {
+    console.error("Products error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to retrieve products"
+    });
+  }
+});
+
+// GET ALL PRODUCTS - ADMIN ONLY
+app.get("/api/admin/products", async (req, res) => {
+  try {
+    const isAdmin = await verifyAdmin(req, res);
+
+    if (!isAdmin) return;
+
+    const result = await pool.query(
+      `SELECT *
+       FROM products
+       ORDER BY created_at DESC`
+    );
+
+    res.json({
+      success: true,
+      products: result.rows
+    });
+
+  } catch (error) {
+    console.error("Admin products error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to retrieve products"
+    });
+  }
+});
+
+// ADD NEW PRODUCT - ADMIN ONLY
+app.post("/api/admin/products", async (req, res) => {
+  try {
+    const isAdmin = await verifyAdmin(req, res);
+
+    if (!isAdmin) return;
+
+    const {
+      name,
+      description,
+      price,
+      image_url
+    } = req.body;
+
+    if (!name || price === undefined || price === null) {
+      return res.status(400).json({
+        error: "Product name and price are required"
+      });
+    }
+
+    const productPrice = Number(price);
+
+    if (!Number.isFinite(productPrice) || productPrice < 0) {
+      return res.status(400).json({
+        error: "Invalid product price"
+      });
+    }
+
+    const productId =
+      "PROD-" + Date.now() + "-" +
+      Math.floor(Math.random() * 10000);
+
+    const result = await pool.query(
+      `INSERT INTO products
+      (id, name, description, price, image_url, active)
+      VALUES ($1,$2,$3,$4,$5,TRUE)
+      RETURNING *`,
+      [
+        productId,
+        name.trim(),
+        description || "",
+        productPrice,
+        image_url || ""
+      ]
+    );
+
+    res.status(201).json({
+      success: true,
+      message: "Product added successfully",
+      product: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error("Add product error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to add product"
+    });
+  }
+});
+
+// UPDATE PRODUCT - ADMIN ONLY
+app.patch("/api/admin/products/:id", async (req, res) => {
+  try {
+    const isAdmin = await verifyAdmin(req, res);
+
+    if (!isAdmin) return;
+
+    const allowedFields = [
+      "name",
+      "description",
+      "price",
+      "image_url",
+      "active"
+    ];
+
+    const updates = [];
+    const values = [];
+
+    for (const key of allowedFields) {
+      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+        let value = req.body[key];
+
+        if (key === "price") {
+          value = Number(value);
+
+          if (!Number.isFinite(value) || value < 0) {
+            return res.status(400).json({
+              error: "Invalid product price"
+            });
+          }
+        }
+
+        if (key === "active" && typeof value !== "boolean") {
+          return res.status(400).json({
+            error: "Active must be true or false"
+          });
+        }
+
+        if (key === "name") {
+          if (typeof value !== "string" || !value.trim()) {
+            return res.status(400).json({
+              error: "Invalid product name"
+            });
+          }
+
+          value = value.trim();
+        }
+
+        values.push(value);
+        updates.push(`${key} = $${values.length}`);
+      }
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({
+        error: "No product information provided"
+      });
+    }
+
+    values.push(req.params.id);
+
+    const result = await pool.query(
+      `UPDATE products
+       SET ${updates.join(", ")},
+           updated_at = NOW()
+       WHERE id = $${values.length}
+       RETURNING *`,
+      values
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Product not found"
+      });
+    }
+
+    res.json({
+      success: true,
+      message: "Product updated successfully",
+      product: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error("Update product error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to update product"
+    });
+  }
+});
+
+// START SERVER
 app.listen(PORT, () => {
   console.log(`AMANA HUB backend running on port ${PORT}`);
 });
