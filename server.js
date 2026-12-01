@@ -843,7 +843,191 @@ app.patch("/api/admin/products/:id", async (req, res) => {
     });
   }
 });
+// ======================================
+// AMANA HUB - CUSTOMER ORDERS API
+// ======================================
 
+// SUBMIT CUSTOMER ORDER - SAVE TO NEON
+app.post("/api/orders", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader) {
+      return res.status(401).json({
+        error: "Pi authentication required"
+      });
+    }
+
+    const piResponse = await fetch(`${PI_API_BASE}/me`, {
+      headers: {
+        Authorization: authHeader
+      }
+    });
+
+    if (!piResponse.ok) {
+      return res.status(401).json({
+        error: "Invalid Pi authentication"
+      });
+    }
+
+    const piUser = await piResponse.json();
+
+    if (!piUser.uid || !piUser.username) {
+      return res.status(401).json({
+        error: "Pi user verification failed"
+      });
+    }
+
+    const {
+      id,
+      customer,
+      phone,
+      location,
+      notes,
+      items,
+      total
+    } = req.body;
+
+    const orderTotal = Number(total);
+
+    if (
+      !id ||
+      !customer ||
+      !phone ||
+      !location ||
+      !Array.isArray(items) ||
+      items.length === 0 ||
+      !Number.isFinite(orderTotal) ||
+      orderTotal <= 0
+    ) {
+      return res.status(400).json({
+        error: "Invalid order information"
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO customer_orders
+      (
+        id,
+        pi_user_id,
+        pi_username,
+        customer,
+        phone,
+        location,
+        notes,
+        items,
+        total,
+        status
+      )
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'TEST SUBMITTED')
+      RETURNING *`,
+      [
+        id,
+        piUser.uid,
+        piUser.username,
+        customer.trim(),
+        phone.trim(),
+        location.trim(),
+        notes || "",
+        JSON.stringify(items),
+        orderTotal
+      ]
+    );
+
+    res.status(201).json({
+      success: true,
+      message: "Customer order saved successfully",
+      order: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error("Customer order error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to save customer order"
+    });
+  }
+});
+
+// GET MY CUSTOMER ORDERS
+app.get("/api/orders", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader) {
+      return res.status(401).json({
+        error: "Pi authentication required"
+      });
+    }
+
+    const piResponse = await fetch(`${PI_API_BASE}/me`, {
+      headers: {
+        Authorization: authHeader
+      }
+    });
+
+    if (!piResponse.ok) {
+      return res.status(401).json({
+        error: "Invalid Pi authentication"
+      });
+    }
+
+    const piUser = await piResponse.json();
+
+    if (!piUser.uid) {
+      return res.status(401).json({
+        error: "Pi user verification failed"
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT *
+       FROM customer_orders
+       WHERE pi_user_id = $1
+       ORDER BY created_at DESC`,
+      [piUser.uid]
+    );
+
+    res.json({
+      success: true,
+      orders: result.rows
+    });
+
+  } catch (error) {
+    console.error("My orders error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to retrieve orders"
+    });
+  }
+});
+
+// GET ALL CUSTOMER ORDERS - ADMIN ONLY
+app.get("/api/admin/orders", async (req, res) => {
+  try {
+    const isAdmin = await verifyAdmin(req, res);
+
+    if (!isAdmin) return;
+
+    const result = await pool.query(
+      `SELECT *
+       FROM customer_orders
+       ORDER BY created_at DESC`
+    );
+
+    res.json({
+      success: true,
+      orders: result.rows
+    });
+
+  } catch (error) {
+    console.error("Admin orders error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to retrieve customer orders"
+    });
+  }
+});
 // START SERVER
 app.listen(PORT, () => {
   console.log(`AMANA HUB backend running on port ${PORT}`);
