@@ -166,13 +166,16 @@ app.get("/api/admin/agents/applications", async (req, res) => {
   }
 });
 
-// SUBMIT AGENT APPLICATION
+// SUBMIT AGENT APPLICATION - DUPLICATE PROTECTION
 app.post("/api/agents/applications", async (req, res) => {
   try {
+
+    // 1. Verify Pi authentication
     const authHeader = req.headers.authorization;
 
     if (!authHeader) {
       return res.status(401).json({
+        success: false,
         error: "Pi authentication required"
       });
     }
@@ -185,6 +188,7 @@ app.post("/api/agents/applications", async (req, res) => {
 
     if (!piResponse.ok) {
       return res.status(401).json({
+        success: false,
         error: "Invalid Pi authentication"
       });
     }
@@ -193,10 +197,12 @@ app.post("/api/agents/applications", async (req, res) => {
 
     if (!piUser.uid || !piUser.username) {
       return res.status(401).json({
+        success: false,
         error: "Pi user verification failed"
       });
     }
 
+    // 2. Validate application information
     const {
       name,
       phone,
@@ -205,14 +211,48 @@ app.post("/api/agents/applications", async (req, res) => {
       experience
     } = req.body;
 
-    if (!name || !phone || !location) {
+    if (
+      typeof name !== "string" ||
+      typeof phone !== "string" ||
+      typeof location !== "string" ||
+      !name.trim() ||
+      !phone.trim() ||
+      !location.trim()
+    ) {
       return res.status(400).json({
+        success: false,
         error: "Name, phone and location are required"
       });
     }
 
-    const applicationId = "APP-" + Date.now();
+    // 3. Check existing active application
+    const existing = await pool.query(
+      `SELECT id, status, created_at
+       FROM agent_applications
+       WHERE pi_user_id = $1
+       AND status <> 'REJECTED'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [piUser.uid]
+    );
 
+    if (existing.rowCount > 0) {
+
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        message: "You already have an active Agent Application.",
+        application: existing.rows[0]
+      });
+
+    }
+
+    // 4. Generate unique application ID
+    const applicationId =
+      "APP-" + Date.now() + "-" +
+      Math.floor(Math.random() * 10000);
+
+    // 5. Save new application
     const result = await pool.query(
       `INSERT INTO agent_applications
       (
@@ -242,18 +282,36 @@ app.post("/api/agents/applications", async (req, res) => {
       ]
     );
 
-    res.status(201).json({
+    return res.status(201).json({
       success: true,
+      duplicate: false,
       message: "Agent application submitted successfully",
       application: result.rows[0]
     });
 
   } catch (error) {
-    console.error("Agent application error:", error.message);
 
-    res.status(500).json({
+    // 6. Protect against simultaneous duplicate submissions
+    if (error.code === "23505") {
+
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        message: "You already have an active Agent Application."
+      });
+
+    }
+
+    console.error(
+      "Agent application error:",
+      error.message
+    );
+
+    return res.status(500).json({
+      success: false,
       error: "Failed to submit agent application"
     });
+
   }
 });
 
