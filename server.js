@@ -843,6 +843,52 @@ app.patch("/api/admin/products/:id", async (req, res) => {
     });
   }
 });
+// ACTIVATE OR DEACTIVATE PRODUCT - ADMIN ONLY
+app.patch("/api/admin/products/:id/status", async (req, res) => {
+  try {
+    const isAdmin = await verifyAdmin(req, res);
+
+    if (!isAdmin) return;
+
+    const { active } = req.body;
+
+    if (typeof active !== "boolean") {
+      return res.status(400).json({
+        error: "Active must be true or false"
+      });
+    }
+
+    const result = await pool.query(
+      `UPDATE products
+       SET active = $1,
+           updated_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [active, req.params.id]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Product not found"
+      });
+    }
+
+    res.json({
+      success: true,
+      message: active
+        ? "Product activated successfully"
+        : "Product deactivated successfully",
+      product: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error("Product status error:", error.message);
+
+    res.status(500).json({
+      error: "Failed to update product status"
+    });
+  }
+});
 // ======================================
 // AMANA HUB - CUSTOMER ORDERS API
 // ======================================
