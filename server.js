@@ -314,7 +314,72 @@ app.post("/api/agents/applications", async (req, res) => {
 
   }
 });
+// GET MY AGENT APPLICATION STATUS
+app.get("/api/agents/application/me", async (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
 
+    if (!authHeader) {
+      return res.status(401).json({
+        success: false,
+        error: "Pi authentication required"
+      });
+    }
+
+    const piResponse = await fetch(`${PI_API_BASE}/me`, {
+      headers: {
+        Authorization: authHeader
+      }
+    });
+
+    if (!piResponse.ok) {
+      return res.status(401).json({
+        success: false,
+        error: "Invalid Pi authentication"
+      });
+    }
+
+    const piUser = await piResponse.json();
+
+    if (!piUser.uid) {
+      return res.status(401).json({
+        success: false,
+        error: "Pi user verification failed"
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT
+        id,
+        pi_username,
+        name,
+        status,
+        application_date
+       FROM agent_applications
+       WHERE pi_user_id = $1
+       AND status <> 'REJECTED'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [piUser.uid]
+    );
+
+    return res.json({
+      success: true,
+      application: result.rows[0] || null
+    });
+
+  } catch (error) {
+    console.error(
+      "My agent application error:",
+      error.message
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: "Failed to retrieve agent application"
+    });
+  }
+});
 // APPROVE OR REJECT AGENT APPLICATION
 app.patch("/api/admin/agents/applications/:id/status", async (req, res) => {
   try {
