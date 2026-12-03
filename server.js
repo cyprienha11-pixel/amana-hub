@@ -839,7 +839,217 @@ app.get(
   }
 );
 
+// =====================================
+// AGENT: UPLOAD DOCUMENTS TO EXISTING APPROVED APPLICATION
+// =====================================
 
+app.post(
+  "/api/agents/application/me/documents",
+  verifyPiUser,
+  upload.fields([
+    { name: "idFront", maxCount: 1 },
+    { name: "idBack", maxCount: 1 },
+    { name: "profilePhoto", maxCount: 1 },
+    { name: "experienceDocuments", maxCount: 3 }
+  ]),
+  async (req, res) => {
+
+    const uploadedPaths = [];
+    const insertedPaths = [];
+
+    try {
+
+      if (req.body.documentConsent !== "true") {
+        return res.status(400).json({
+          success: false,
+          error: "Document consent is required."
+        });
+      }
+
+      // FIND EXISTING APPROVED APPLICATION
+      const applicationResult = await pool.query(
+        `SELECT id, status
+         FROM agent_applications
+         WHERE pi_user_id = $1
+           AND status = 'APPROVED'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [req.piUser.uid]
+      );
+
+      if (applicationResult.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: "No approved Agent Application was found."
+        });
+      }
+
+      const application = applicationResult.rows[0];
+      const applicationId = application.id;
+
+      const files = [
+        {
+          type: "id_front",
+          file: req.files?.idFront?.[0]
+        },
+        {
+          type: "id_back",
+          file: req.files?.idBack?.[0]
+        },
+        {
+          type: "profile_photo",
+          file: req.files?.profilePhoto?.[0]
+        },
+        ...(req.files?.experienceDocuments || []).map(file => ({
+          type: "experience_document",
+          file
+        }))
+      ];
+
+      if (
+        !files[0].file ||
+        !files[1].file ||
+        !files[2].file
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "National ID front, back and profile photo are required."
+        });
+      }
+
+      // VALIDATE FILES
+      for (const item of files) {
+
+        const extension = validateUploadedFile(item.file);
+
+        if (!extension) {
+          return res.status(400).json({
+            success: false,
+            error: "Invalid document file: " + item.file.originalname
+          });
+        }
+
+        item.extension = extension;
+
+      }
+
+      // PREVENT DUPLICATE DOCUMENT TYPES
+      const documentTypes = [
+        ...new Set(files.map(item => item.type))
+      ];
+
+      const existingDocuments = await pool.query(
+        `SELECT document_type
+         FROM agent_application_documents
+         WHERE application_id = $1
+           AND document_type = ANY($2::text[])`,
+        [applicationId, documentTypes]
+      );
+
+      if (existingDocuments.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          error: "Some document types have already been uploaded. Please contact AMANA HUB to replace them."
+        });
+      }
+
+      // UPLOAD FILES TO PRIVATE SUPABASE STORAGE
+      for (const item of files) {
+
+        const file = item.file;
+
+        const storagePath =
+          applicationId + "/" +
+          crypto.randomUUID() + "." +
+          item.extension;
+
+        const uploadResult = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .upload(
+            storagePath,
+            file.buffer,
+            {
+              contentType: file.mimetype,
+              upsert: false
+            }
+          );
+
+        if (uploadResult.error) {
+          throw new Error(uploadResult.error.message);
+        }
+
+        uploadedPaths.push(storagePath);
+
+        // SAVE DOCUMENT METADATA IN NEON
+        await pool.query(
+          `INSERT INTO agent_application_documents
+          (
+            application_id,
+            document_type,
+            storage_path,
+            original_name,
+            mime_type,
+            file_size
+          )
+          VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            applicationId,
+            item.type,
+            storagePath,
+            file.originalname,
+            file.mimetype,
+            file.size
+          ]
+        );
+
+        insertedPaths.push(storagePath);
+
+      }
+
+      return res.json({
+        success: true,
+        message: "Documents uploaded successfully.",
+        applicationId: applicationId,
+        status: "APPROVED"
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Existing agent document upload error:",
+        error.message
+      );
+
+      // CLEAN UP PARTIAL DATABASE RECORDS
+      if (insertedPaths.length > 0) {
+
+        await pool.query(
+          `DELETE FROM agent_application_documents
+           WHERE storage_path = ANY($1::text[])`,
+          [insertedPaths]
+        ).catch(console.error);
+
+      }
+
+      // CLEAN UP PARTIAL STORAGE UPLOADS
+      if (uploadedPaths.length > 0) {
+
+        await supabase.storage
+          .from(STORAGE_BUCKET)
+          .remove(uploadedPaths)
+          .catch(console.error);
+
+      }
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to upload agent documents."
+      });
+
+    }
+
+  }
+);
 // =====================================
 // PI PAYMENT APPROVAL
 // =====================================
