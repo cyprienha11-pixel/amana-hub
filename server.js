@@ -324,7 +324,6 @@ app.get(
   }
 );
 
-
 // =====================================
 // UPDATE AGENT APPLICATION STATUS
 // ADMIN ONLY
@@ -384,7 +383,6 @@ app.patch(
   }
 );
 
-
 // =====================================
 // VALIDATE UPLOADED DOCUMENT FILES
 // CHECK REAL FILE SIGNATURES
@@ -437,7 +435,6 @@ function validateUploadedFile(file) {
   return false;
 }
 
-
 // =====================================
 // SUBMIT AGENT APPLICATION WITH DOCUMENTS
 // PI AUTHENTICATION REQUIRED
@@ -468,10 +465,6 @@ app.post(
         documentConsent
       } = req.body;
 
-      // ---------------------------------
-      // CHECK REQUIRED FORM INFORMATION
-      // ---------------------------------
-
       if (
         !name ||
         !phone ||
@@ -484,10 +477,6 @@ app.post(
           error: "Please complete all required application fields"
         });
       }
-
-      // ---------------------------------
-      // CHECK DOCUMENT CONSENT
-      // ---------------------------------
 
       if (documentConsent !== "true") {
         return res.status(400).json({
@@ -505,20 +494,12 @@ app.post(
       const experienceDocuments =
         files.experienceDocuments || [];
 
-      // ---------------------------------
-      // CHECK REQUIRED DOCUMENTS
-      // ---------------------------------
-
       if (!idFront || !idBack || !profilePhoto) {
         return res.status(400).json({
           success: false,
           error: "National ID front, National ID back and profile photo are required"
         });
       }
-
-      // ---------------------------------
-      // VALIDATE DOCUMENT FILES
-      // ---------------------------------
 
       const allFiles = [
         idFront,
@@ -528,7 +509,6 @@ app.post(
       ];
 
       for (const file of allFiles) {
-
         if (!validateUploadedFile(file)) {
           return res.status(400).json({
             success: false,
@@ -536,10 +516,6 @@ app.post(
           });
         }
       }
-
-      // ---------------------------------
-      // CHECK EXISTING APPLICATION
-      // ---------------------------------
 
       const existingApplication = await pool.query(
         `SELECT id, status
@@ -557,19 +533,11 @@ app.post(
         });
       }
 
-      // ---------------------------------
-      // CREATE APPLICATION ID
-      // ---------------------------------
-
       const applicationId =
         "APP-" + Date.now() + "-" +
         crypto.randomBytes(3).toString("hex");
 
       createdApplicationId = applicationId;
-
-      // ---------------------------------
-      // SAVE APPLICATION IN NEON
-      // ---------------------------------
 
       await pool.query(
         `INSERT INTO agent_applications (
@@ -605,10 +573,6 @@ app.post(
         ]
       );
 
-      // ---------------------------------
-      // PREPARE DOCUMENTS FOR STORAGE
-      // ---------------------------------
-
       const documents = [
         {
           type: "id_front",
@@ -627,10 +591,6 @@ app.post(
           file: file
         }))
       ];
-
-      // ---------------------------------
-      // UPLOAD DOCUMENTS TO PRIVATE STORAGE
-      // ---------------------------------
 
       for (const document of documents) {
 
@@ -667,10 +627,6 @@ app.post(
 
         uploadedStoragePaths.push(storagePath);
 
-        // ---------------------------------
-        // SAVE DOCUMENT METADATA IN NEON
-        // ---------------------------------
-
         await pool.query(
           `INSERT INTO agent_application_documents (
             application_id,
@@ -692,10 +648,6 @@ app.post(
         );
       }
 
-      // ---------------------------------
-      // SUCCESS RESPONSE
-      // ---------------------------------
-
       return res.status(201).json({
         success: true,
         message: "Agent application and documents submitted successfully",
@@ -712,17 +664,11 @@ app.post(
         error.message
       );
 
-      // ---------------------------------
-      // CLEAN UP UPLOADED STORAGE FILES
-      // ---------------------------------
-
       if (uploadedStoragePaths.length > 0) {
-
         try {
           await supabase.storage
             .from(STORAGE_BUCKET)
             .remove(uploadedStoragePaths);
-
         } catch (cleanupError) {
           console.error(
             "Storage cleanup error:",
@@ -731,19 +677,13 @@ app.post(
         }
       }
 
-      // ---------------------------------
-      // REMOVE INCOMPLETE APPLICATION
-      // ---------------------------------
-
       if (createdApplicationId) {
-
         try {
           await pool.query(
             `DELETE FROM agent_applications
              WHERE id = $1`,
             [createdApplicationId]
           );
-
         } catch (cleanupError) {
           console.error(
             "Application cleanup error:",
@@ -790,7 +730,6 @@ app.get(
       const documents = [];
 
       for (const document of result.rows) {
-
         const signedResult = await supabase.storage
           .from(STORAGE_BUCKET)
           .createSignedUrl(
@@ -866,7 +805,6 @@ app.post(
         });
       }
 
-      // FIND EXISTING APPROVED APPLICATION
       const applicationResult = await pool.query(
         `SELECT id, status
          FROM agent_applications
@@ -917,9 +855,7 @@ app.post(
         });
       }
 
-      // VALIDATE FILES
       for (const item of files) {
-
         const extension = validateUploadedFile(item.file);
 
         if (!extension) {
@@ -930,10 +866,8 @@ app.post(
         }
 
         item.extension = extension;
-
       }
 
-      // PREVENT DUPLICATE DOCUMENT TYPES
       const documentTypes = [
         ...new Set(files.map(item => item.type))
       ];
@@ -953,7 +887,6 @@ app.post(
         });
       }
 
-      // UPLOAD FILES TO PRIVATE SUPABASE STORAGE
       for (const item of files) {
 
         const file = item.file;
@@ -980,7 +913,6 @@ app.post(
 
         uploadedPaths.push(storagePath);
 
-        // SAVE DOCUMENT METADATA IN NEON
         await pool.query(
           `INSERT INTO agent_application_documents
           (
@@ -1003,7 +935,6 @@ app.post(
         );
 
         insertedPaths.push(storagePath);
-
       }
 
       return res.json({
@@ -1020,36 +951,104 @@ app.post(
         error.message
       );
 
-      // CLEAN UP PARTIAL DATABASE RECORDS
       if (insertedPaths.length > 0) {
-
         await pool.query(
           `DELETE FROM agent_application_documents
            WHERE storage_path = ANY($1::text[])`,
           [insertedPaths]
         ).catch(console.error);
-
       }
 
-      // CLEAN UP PARTIAL STORAGE UPLOADS
       if (uploadedPaths.length > 0) {
-
         await supabase.storage
           .from(STORAGE_BUCKET)
           .remove(uploadedPaths)
           .catch(console.error);
-
       }
 
       return res.status(500).json({
         success: false,
         error: "Failed to upload agent documents."
       });
-
     }
-
   }
 );
+
+// =====================================
+// LIVE PI PRICE IN RWANDAN FRANCS
+// SOURCE: COINGECKO
+// CACHE: 60 SECONDS
+// =====================================
+
+let piPriceCache = null;
+let piPriceCacheTime = 0;
+
+app.get("/api/pi/price", async (req, res) => {
+  try {
+    const now = Date.now();
+
+    if (
+      piPriceCache &&
+      now - piPriceCacheTime < 60000
+    ) {
+      return res.json({
+        success: true,
+        ...piPriceCache,
+        cached: true
+      });
+    }
+
+    const response = await fetch(
+      "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=rwf&include_last_updated_at=true"
+    );
+
+    if (!response.ok) {
+      throw new Error(
+        "CoinGecko price service unavailable"
+      );
+    }
+
+    const data = await response.json();
+
+    const price = Number(
+      data?.["pi-network"]?.rwf
+    );
+
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new Error(
+        "Pi price in RWF is unavailable"
+      );
+    }
+
+    piPriceCache = {
+      pi_price_rwf: price,
+      currency: "RWF",
+      source: "CoinGecko",
+      price_updated_at:
+        data["pi-network"].last_updated_at || null
+    };
+
+    piPriceCacheTime = now;
+
+    return res.json({
+      success: true,
+      ...piPriceCache,
+      cached: false
+    });
+
+  } catch (error) {
+    console.error(
+      "Pi price error:",
+      error.message
+    );
+
+    return res.status(503).json({
+      success: false,
+      error: "Unable to retrieve current Pi price in RWF"
+    });
+  }
+});
+
 // =====================================
 // PI PAYMENT APPROVAL
 // =====================================
@@ -1087,7 +1086,6 @@ app.post("/api/payments/approve", async (req, res) => {
     });
   }
 });
-
 
 // =====================================
 // PI PAYMENT COMPLETION
@@ -1133,113 +1131,115 @@ app.post("/api/payments/complete", async (req, res) => {
   }
 });
 
-
 // =====================================
-// SUBMIT AGENT SALE
-// PI AUTHENTICATION REQUIRED
+// AGENT SALES
 // =====================================
 
-app.post(
-  "/api/agents/sales",
-  verifyPiUser,
-  async (req, res) => {
-    try {
-      const {
-        productId,
-        quantity
-      } = req.body;
+// Submit agent sale
+app.post("/api/agents/sales", verifyPiUser, async (req, res) => {
+  try {
+    const {
+      productId,
+      quantity
+    } = req.body;
 
-      const parsedQuantity = Number(quantity);
+    const piUserId = req.piUser.uid;
+    const piUsername = req.piUser.username;
 
-      const allowedProducts = {
-        monti7: {
-          name: "MONTI 7 in 1"
-        },
-        composite: {
-          name: "Composite Flour"
-        },
-        super: {
-          name: "Super 5K"
-        }
-      };
+    const qty = Number(quantity);
 
-      if (
-        !allowedProducts[productId] ||
-        !Number.isFinite(parsedQuantity) ||
-        parsedQuantity <= 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: "Invalid product or quantity"
-        });
-      }
-
-      const agentResult = await pool.query(
-        `SELECT id
-         FROM agent_applications
-         WHERE pi_user_id = $1
-           AND status = 'APPROVED'
-         LIMIT 1`,
-        [req.piUser.uid]
-      );
-
-      if (agentResult.rows.length === 0) {
-        return res.status(403).json({
-          success: false,
-          error: "Only approved agents can submit sales"
-        });
-      }
-
-      const commission = parsedQuantity * 300;
-
-      const result = await pool.query(
-        `INSERT INTO agent_sales (
-          pi_user_id,
-          pi_username,
-          product_id,
-          product_name,
-          quantity,
-          sales_value,
-          commission,
-          status
-        )
-        VALUES ($1, $2, $3, $4, $5, 0, $6, 'PENDING')
-        RETURNING *`,
-        [
-          req.piUser.uid,
-          req.piUser.username,
-          productId,
-          allowedProducts[productId].name,
-          parsedQuantity,
-          commission
-        ]
-      );
-
-      return res.status(201).json({
-        success: true,
-        message: "Sale submitted successfully",
-        sale: result.rows[0]
-      });
-
-    } catch (error) {
-      console.error("Agent sale submission error:", error.message);
-
-      return res.status(500).json({
-        success: false,
-        error: "Failed to submit agent sale"
+    if (!productId || !Number.isFinite(qty) || qty <= 0) {
+      return res.status(400).json({
+        error: "Valid product and quantity are required"
       });
     }
+
+    const products = {
+      monti7: {
+        name: "MONTI 7 in 1",
+        price: 4500
+      },
+      composite: {
+        name: "Composite Flour",
+        price: 4000
+      },
+      super: {
+        name: "Super 5K",
+        price: 15000
+      }
+    };
+
+    const product = products[productId];
+
+    if (!product) {
+      return res.status(400).json({
+        error: "Invalid product"
+      });
+    }
+
+    const agentResult = await pool.query(
+      `SELECT id
+       FROM agent_applications
+       WHERE pi_user_id = $1
+       AND status = 'APPROVED'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [piUserId]
+    );
+
+    if (agentResult.rows.length === 0) {
+      return res.status(403).json({
+        error: "Only approved agents can submit sales"
+      });
+    }
+
+    const commission = qty * 300;
+    const salesValue = qty * product.price;
+
+    const result = await pool.query(
+      `INSERT INTO agent_sales
+       (
+         pi_user_id,
+         pi_username,
+         product_id,
+         product_name,
+         quantity,
+         sales_value,
+         commission,
+         status
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
+       RETURNING *`,
+      [
+        piUserId,
+        piUsername,
+        productId,
+        product.name,
+        qty,
+        salesValue,
+        commission
+      ]
+    );
+
+    return res.status(201).json({
+      message: "Sale submitted successfully",
+      sale: result.rows[0]
+    });
+
+  } catch (error) {
+    console.error("Agent sale error:", error.message);
+
+    return res.status(500).json({
+      error: "Failed to submit agent sale"
+    });
   }
-);
+});
 
 
-// =====================================
-// GET ALL AGENT SALES
-// ADMIN ONLY
-// =====================================
-
+// Admin: Get all agent sales
 app.get(
   "/api/admin/agents/sales",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
@@ -1249,37 +1249,28 @@ app.get(
          ORDER BY created_at DESC`
       );
 
-      return res.json({
-        success: true,
-        sales: result.rows
-      });
+      return res.json(result.rows);
 
     } catch (error) {
-      console.error("Admin sales retrieval error:", error.message);
+      console.error("Admin sales error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to retrieve agent sales"
+        error: "Failed to load agent sales"
       });
     }
   }
 );
 
 
-// =====================================
-// UPDATE AGENT SALE STATUS
-// ADMIN ONLY
-// =====================================
-
+// Admin: Update agent sale status
 app.patch(
   "/api/admin/agents/sales/:id/status",
+  verifyPiUser,
+  adminOnly,
   async (req, res) => {
     try {
-      const isAdmin = await verifyAdmin(req, res);
-
-      if (!isAdmin) return;
-
       const { status } = req.body;
+      const { id } = req.params;
 
       const allowedStatuses = [
         "VERIFIED",
@@ -1288,49 +1279,42 @@ app.patch(
 
       if (!allowedStatuses.includes(status)) {
         return res.status(400).json({
-          success: false,
           error: "Invalid sale status"
         });
       }
 
       const result = await pool.query(
         `UPDATE agent_sales
-         SET status = $1
+         SET status = $1,
+             updated_at = NOW()
          WHERE id = $2
          RETURNING *`,
-        [status, req.params.id]
+        [status, id]
       );
 
       if (result.rows.length === 0) {
         return res.status(404).json({
-          success: false,
-          error: "Agent sale not found"
+          error: "Sale not found"
         });
       }
 
       return res.json({
-        success: true,
-        message: "Agent sale status updated",
+        message: "Sale status updated",
         sale: result.rows[0]
       });
 
     } catch (error) {
-      console.error("Update agent sale status error:", error.message);
+      console.error("Update sale status error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to update agent sale status"
+        error: "Failed to update sale status"
       });
     }
   }
 );
 
 
-// =====================================
-// GET MY AGENT SALES
-// PI AUTHENTICATION REQUIRED
-// =====================================
-
+// Agent: Get my sales
 app.get(
   "/api/agents/sales/me",
   verifyPiUser,
@@ -1344,26 +1328,24 @@ app.get(
         [req.piUser.uid]
       );
 
-      return res.json({
-        success: true,
-        sales: result.rows
-      });
+      return res.json(result.rows);
 
     } catch (error) {
-      console.error("My agent sales error:", error.message);
+      console.error("My sales error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to retrieve agent sales"
+        error: "Failed to load your sales"
       });
     }
   }
 );
 
+
 // =====================================
-// GET MARKETPLACE PRODUCTS
+// MARKETPLACE PRODUCTS
 // =====================================
 
+// Get marketplace products
 app.get("/api/products", async (req, res) => {
   try {
     const result = await pool.query(
@@ -1372,28 +1354,22 @@ app.get("/api/products", async (req, res) => {
        ORDER BY created_at DESC`
     );
 
-    return res.json({
-      success: true,
-      products: result.rows
-    });
+    return res.json(result.rows);
 
   } catch (error) {
-    console.error("Products retrieval error:", error.message);
+    console.error("Products error:", error.message);
 
     return res.status(500).json({
-      success: false,
-      error: "Failed to retrieve products"
+      error: "Failed to load products"
     });
   }
 });
 
 
-// =====================================
-// ADMIN: GET ALL PRODUCTS
-// =====================================
-
+// Admin: Get products
 app.get(
   "/api/admin/products",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
@@ -1403,29 +1379,23 @@ app.get(
          ORDER BY created_at DESC`
       );
 
-      return res.json({
-        success: true,
-        products: result.rows
-      });
+      return res.json(result.rows);
 
     } catch (error) {
       console.error("Admin products error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to retrieve products"
+        error: "Failed to load products"
       });
     }
   }
 );
 
 
-// =====================================
-// ADMIN: CREATE PRODUCT
-// =====================================
-
+// Admin: Add product
 app.post(
   "/api/admin/products",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
@@ -1433,105 +1403,89 @@ app.post(
         name,
         description,
         price,
-        image,
-        status
+        image
       } = req.body;
-
-      const parsedPrice = Number(price);
 
       if (
         !name ||
-        !Number.isFinite(parsedPrice) ||
-        parsedPrice < 0
+        !Number.isFinite(Number(price)) ||
+        Number(price) <= 0
       ) {
         return res.status(400).json({
-          success: false,
-          error: "Valid product name and price are required"
+          error: "Product name and valid price are required"
         });
       }
 
       const result = await pool.query(
-        `INSERT INTO products (
-          name,
-          description,
-          price,
-          image,
-          status
-        )
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING *`,
+        `INSERT INTO products
+         (name, description, price, image)
+         VALUES ($1, $2, $3, $4)
+         RETURNING *`,
         [
           name,
           description || "",
-          parsedPrice,
-          image || "",
-          status || "ACTIVE"
+          Number(price),
+          image || ""
         ]
       );
 
       return res.status(201).json({
-        success: true,
+        message: "Product added successfully",
         product: result.rows[0]
       });
 
     } catch (error) {
-      console.error("Create product error:", error.message);
+      console.error("Add product error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to create product"
+        error: "Failed to add product"
       });
     }
   }
 );
 
 
-// =====================================
-// ADMIN: UPDATE PRODUCT
-// =====================================
-
+// Admin: Update product
 app.patch(
   "/api/admin/products/:id",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
+      const { id } = req.params;
       const {
         name,
         description,
         price,
-        image,
-        status
+        image
       } = req.body;
 
       const result = await pool.query(
         `UPDATE products
-         SET
-           name = COALESCE($1, name),
-           description = COALESCE($2, description),
-           price = COALESCE($3, price),
-           image = COALESCE($4, image),
-           status = COALESCE($5, status)
-         WHERE id = $6
+         SET name = COALESCE($1, name),
+             description = COALESCE($2, description),
+             price = COALESCE($3, price),
+             image = COALESCE($4, image),
+             updated_at = NOW()
+         WHERE id = $5
          RETURNING *`,
         [
           name ?? null,
           description ?? null,
-          price === undefined ? null : Number(price),
+          price !== undefined ? Number(price) : null,
           image ?? null,
-          status ?? null,
-          req.params.id
+          id
         ]
       );
 
       if (result.rows.length === 0) {
         return res.status(404).json({
-          success: false,
           error: "Product not found"
         });
       }
 
       return res.json({
-        success: true,
+        message: "Product updated successfully",
         product: result.rows[0]
       });
 
@@ -1539,186 +1493,154 @@ app.patch(
       console.error("Update product error:", error.message);
 
       return res.status(500).json({
-        success: false,
         error: "Failed to update product"
       });
     }
   }
 );
 
-
 // =====================================
-// CUSTOMER: SUBMIT ORDER
-// PI AUTHENTICATION REQUIRED
+// CUSTOMER ORDERS
 // =====================================
 
-app.post(
-  "/api/orders",
-  verifyPiUser,
-  async (req, res) => {
-    try {
-      const {
-        items,
-        total,
-        customerName,
+// Customer: Submit a new order
+app.post("/api/orders", verifyPiUser, async (req, res) => {
+  try {
+    const {
+      customerName,
+      customer,
+      phone,
+      location,
+      notes,
+      items,
+      total
+    } = req.body;
+
+    const customerValue = customerName || customer;
+    const orderTotal = Number(total);
+
+    if (
+      !customerValue ||
+      !phone ||
+      !location ||
+      !Array.isArray(items) ||
+      items.length === 0 ||
+      !Number.isFinite(orderTotal) ||
+      orderTotal <= 0
+    ) {
+      return res.status(400).json({
+        error: "Please provide valid customer and order details"
+      });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO customer_orders
+       (
+         id,
+         pi_user_id,
+         pi_username,
+         customer,
+         phone,
+         location,
+         notes,
+         items,
+         total,
+         status
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING')
+       RETURNING *,
+       customer AS customer_name`,
+      [
+        "ORDER-" + Date.now(),
+        req.piUser.uid,
+        req.piUser.username,
+        customerValue,
         phone,
         location,
-        notes
-      } = req.body;
+        notes || "",
+        JSON.stringify(items),
+        orderTotal
+      ]
+    );
 
-      if (
-        !Array.isArray(items) ||
-        items.length === 0 ||
-        !customerName ||
-        !phone ||
-        !location
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: "Order information is incomplete"
-        });
-      }
+    return res.status(201).json({
+      message: "Order submitted successfully",
+      order: result.rows[0]
+    });
 
-      const parsedTotal = Number(total);
+  } catch (error) {
+    console.error("Submit customer order error:", error.message);
 
-      if (
-        !Number.isFinite(parsedTotal) ||
-        parsedTotal < 0
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: "Invalid order total"
-        });
-      }
-
-      const orderId =
-        "ORD-" + Date.now() + "-" +
-        crypto.randomBytes(3).toString("hex");
-
-      const result = await pool.query(
-        `INSERT INTO customer_orders (
-          id,
-          pi_user_id,
-          pi_username,
-          customer_name,
-          phone,
-          location,
-          items,
-          total,
-          notes,
-          status
-        )
-        VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING'
-        )
-        RETURNING *`,
-        [
-          orderId,
-          req.piUser.uid,
-          req.piUser.username,
-          customerName,
-          phone,
-          location,
-          JSON.stringify(items),
-          parsedTotal,
-          notes || ""
-        ]
-      );
-
-      return res.status(201).json({
-        success: true,
-        message: "Order submitted successfully",
-        order: result.rows[0]
-      });
-
-    } catch (error) {
-      console.error("Order submission error:", error.message);
-
-      return res.status(500).json({
-        success: false,
-        error: "Failed to submit order"
-      });
-    }
+    return res.status(500).json({
+      error: "Failed to submit order"
+    });
   }
-);
+});
 
 
-// =====================================
-// CUSTOMER: GET MY ORDERS
-// PI AUTHENTICATION REQUIRED
-// =====================================
+// Customer: Get my orders
+app.get("/api/orders/me", verifyPiUser, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT *,
+       customer AS customer_name
+       FROM customer_orders
+       WHERE pi_user_id = $1
+       ORDER BY created_at DESC`,
+      [req.piUser.uid]
+    );
 
-app.get(
-  "/api/orders/me",
-  verifyPiUser,
-  async (req, res) => {
-    try {
-      const result = await pool.query(
-        `SELECT *
-         FROM customer_orders
-         WHERE pi_user_id = $1
-         ORDER BY created_at DESC`,
-        [req.piUser.uid]
-      );
+    return res.json(result.rows);
 
-      return res.json({
-        success: true,
-        orders: result.rows
-      });
+  } catch (error) {
+    console.error("My orders error:", error.message);
 
-    } catch (error) {
-      console.error("My orders error:", error.message);
-
-      return res.status(500).json({
-        success: false,
-        error: "Failed to retrieve customer orders"
-      });
-    }
+    return res.status(500).json({
+      error: "Failed to load your orders"
+    });
   }
-);
+});
 
 
 // =====================================
-// ADMIN: GET CUSTOMER ORDERS
+// ADMIN CUSTOMER ORDERS
 // =====================================
 
+// Admin: Get all customer orders
 app.get(
   "/api/admin/orders",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
       const result = await pool.query(
-        `SELECT *
+        `SELECT *,
+         customer AS customer_name
          FROM customer_orders
          ORDER BY created_at DESC`
       );
 
-      return res.json({
-        success: true,
-        orders: result.rows
-      });
+      return res.json(result.rows);
 
     } catch (error) {
       console.error("Admin orders error:", error.message);
 
       return res.status(500).json({
-        success: false,
-        error: "Failed to retrieve customer orders"
+        error: "Failed to load customer orders"
       });
     }
   }
 );
 
 
-// =====================================
-// ADMIN: UPDATE CUSTOMER ORDER STATUS
-// =====================================
-
+// Admin: Update customer order status
 app.patch(
   "/api/admin/orders/:id/status",
+  verifyPiUser,
   adminOnly,
   async (req, res) => {
     try {
+      const { id } = req.params;
       const { status } = req.body;
 
       const allowedStatuses = [
@@ -1730,7 +1652,6 @@ app.patch(
 
       if (!allowedStatuses.includes(status)) {
         return res.status(400).json({
-          success: false,
           error: "Invalid order status"
         });
       }
@@ -1739,20 +1660,19 @@ app.patch(
         `UPDATE customer_orders
          SET status = $1
          WHERE id = $2
-         RETURNING *`,
-        [status, req.params.id]
+         RETURNING *,
+         customer AS customer_name`,
+        [status, id]
       );
 
       if (result.rows.length === 0) {
         return res.status(404).json({
-          success: false,
           error: "Order not found"
         });
       }
 
       return res.json({
-        success: true,
-        message: "Order status updated",
+        message: "Order status updated successfully",
         order: result.rows[0]
       });
 
@@ -1760,7 +1680,6 @@ app.patch(
       console.error("Update order status error:", error.message);
 
       return res.status(500).json({
-        success: false,
         error: "Failed to update order status"
       });
     }
@@ -1769,32 +1688,26 @@ app.patch(
 
 
 // =====================================
-// MULTER AND GENERAL ERROR HANDLER
+// GLOBAL ERROR HANDLER
 // =====================================
 
 app.use((error, req, res, next) => {
   console.error("Server error:", error.message);
 
-  if (error instanceof multer.MulterError) {
-    return res.status(400).json({
-      success: false,
-      error: error.code === "LIMIT_FILE_SIZE"
-        ? "Each document must be 10 MB or smaller"
-        : "Document upload limit exceeded"
-    });
+  if (res.headersSent) {
+    return next(error);
   }
 
   return res.status(500).json({
-    success: false,
-    error: "An unexpected server error occurred"
+    error: "Internal server error"
   });
 });
 
 
 // =====================================
-// START AMANA HUB SERVER
+// START SERVER
 // =====================================
 
 app.listen(PORT, () => {
-  console.log(`AMANA HUB backend running on port ${PORT}`);
+  console.log(`AMANA HUB server running on port ${PORT}`);
 });
