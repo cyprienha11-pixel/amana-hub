@@ -987,7 +987,6 @@ app.get("/api/pi/price", async (req, res) => {
   try {
     const now = Date.now();
 
-    // Use cached price if still valid
     if (
       piPriceCache &&
       now - piPriceCacheTime < 60000
@@ -999,13 +998,30 @@ app.get("/api/pi/price", async (req, res) => {
       });
     }
 
-    // STEP 1: Get Pi price in USD
+    // STEP 1: GET PI PRICE IN USD
     const piResponse = await fetch(
-      "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=usd&include_last_updated_at=true"
+      "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=usd&include_last_updated_at=true",
+      {
+        headers: {
+          "Accept": "application/json",
+          "User-Agent": "AMANA-HUB/1.0"
+        },
+        signal: AbortSignal.timeout(15000)
+      }
     );
 
     if (!piResponse.ok) {
-      throw new Error("CoinGecko service unavailable");
+      const errorBody = await piResponse.text();
+
+      console.error(
+        "CoinGecko HTTP error:",
+        piResponse.status,
+        errorBody
+      );
+
+      throw new Error(
+        `CoinGecko HTTP ${piResponse.status}`
+      );
     }
 
     const piData = await piResponse.json();
@@ -1021,13 +1037,30 @@ app.get("/api/pi/price", async (req, res) => {
       throw new Error("Invalid Pi USD price");
     }
 
-    // STEP 2: Get USD to RWF exchange rate
+    // STEP 2: GET USD TO RWF EXCHANGE RATE
     const rateResponse = await fetch(
-      "https://open.er-api.com/v6/latest/USD"
+      "https://open.er-api.com/v6/latest/USD",
+      {
+        headers: {
+          "Accept": "application/json",
+          "User-Agent": "AMANA-HUB/1.0"
+        },
+        signal: AbortSignal.timeout(15000)
+      }
     );
 
     if (!rateResponse.ok) {
-      throw new Error("Exchange rate service unavailable");
+      const errorBody = await rateResponse.text();
+
+      console.error(
+        "ExchangeRate HTTP error:",
+        rateResponse.status,
+        errorBody
+      );
+
+      throw new Error(
+        `ExchangeRate HTTP ${rateResponse.status}`
+      );
     }
 
     const rateData = await rateResponse.json();
@@ -1047,10 +1080,10 @@ app.get("/api/pi/price", async (req, res) => {
       throw new Error("Invalid USD to RWF rate");
     }
 
-    // STEP 3: Calculate Pi price in RWF
+    // STEP 3: CALCULATE PI PRICE IN RWF
     const piPriceRWF = piPriceUSD * usdToRwf;
 
-    // Save result in cache
+    // STEP 4: SAVE CACHE
     piPriceCache = {
       pi_price_usd: piPriceUSD,
       usd_to_rwf: usdToRwf,
