@@ -1672,10 +1672,14 @@ app.patch(
 
 // =====================================
 // CUSTOMER ORDERS
+// SERVER-SIDE PRICE CALCULATION
 // =====================================
 
 // Customer: Submit a new order
 app.post("/api/orders", verifyPiUser, async (req, res) => {
+  let client;
+  let transactionStarted = false;
+
   try {
     const {
       customerName,
@@ -1683,28 +1687,163 @@ app.post("/api/orders", verifyPiUser, async (req, res) => {
       phone,
       location,
       notes,
-      items,
-      total
+      items
     } = req.body;
 
-    const customerValue = customerName || customer;
-    const orderTotal = Number(total);
+    const customerValue = String(
+      customerName || customer || ""
+    ).trim();
+
+    const phoneValue = String(phone || "").trim();
+    const locationValue = String(location || "").trim();
 
     if (
       !customerValue ||
-      !phone ||
-      !location ||
+      !phoneValue ||
+      !locationValue ||
       !Array.isArray(items) ||
       items.length === 0 ||
-      !Number.isFinite(orderTotal) ||
-      orderTotal <= 0
+      items.length > 100
     ) {
       return res.status(400).json({
-        error: "Please provide valid customer and order details"
+        success: false,
+        error: "Please provide valid customer and order details."
       });
     }
 
-    const result = await pool.query(
+    // VALIDATE PRODUCT IDS AND QUANTITIES
+    const requestedItems = items.map(item => ({
+      productId: String(
+        item.productId || item.id || ""
+      ).trim(),
+      quantity: Number(item.quantity)
+    }));
+
+    for (const item of requestedItems) {
+      if (
+        !item.productId ||
+        !Number.isInteger(item.quantity) ||
+        item.quantity < 1 ||
+        item.quantity > 10000
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid product or quantity."
+        });
+      }
+    }
+
+    // GET CURRENT PI PRICE
+    const piSnapshot = await getFreshPiPriceSnapshot();
+
+    const piPriceRWF = Number(
+      piSnapshot.pi_price_rwf
+    );
+
+    if (
+      !Number.isFinite(piPriceRWF) ||
+      piPriceRWF <= 0
+    ) {
+      throw new Error("Invalid Pi price.");
+    }
+
+    // CONNECT TO DATABASE
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    // GET REAL PRODUCT PRICES FROM DATABASE
+    const productIds = [
+      ...new Set(
+        requestedItems.map(item => item.productId)
+      )
+    ];
+
+    const productsResult = await client.query(
+      `SELECT id, name, price
+       FROM products
+       WHERE id = ANY($1::text[])
+       AND active = TRUE
+       FOR SHARE`,
+      [productIds]
+    );
+
+    const productMap = new Map();
+
+    productsResult.rows.forEach(product => {
+      productMap.set(product.id, product);
+    });
+
+    if (productMap.size !== productIds.length) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.status(400).json({
+        success: false,
+        error: "One or more products are unavailable."
+      });
+    }
+
+    // CALCULATE ORDER USING DATABASE PRICES
+    let orderTotal = 0;
+
+    const verifiedItems = requestedItems.map(item => {
+      const product = productMap.get(item.productId);
+      const productPrice = Number(product.price);
+
+      if (
+        !Number.isFinite(productPrice) ||
+        productPrice <= 0
+      ) {
+        throw new Error("Invalid product price.");
+      }
+
+      const itemTotal = Number(
+        (productPrice * item.quantity).toFixed(2)
+      );
+
+      orderTotal += itemTotal;
+
+      return {
+        productId: product.id,
+        productName: product.name,
+        price: productPrice,
+        quantity: item.quantity,
+        total: itemTotal
+      };
+    });
+
+    orderTotal = Number(orderTotal.toFixed(2));
+
+    if (
+      !Number.isFinite(orderTotal) ||
+      orderTotal <= 0
+    ) {
+      throw new Error("Invalid order total.");
+    }
+
+    // CONVERT RWF TO PI
+    const piAmount = Number(
+      (orderTotal / piPriceRWF).toFixed(7)
+    );
+
+    if (
+      !Number.isFinite(piAmount) ||
+      piAmount <= 0
+    ) {
+      throw new Error("Invalid Pi payment amount.");
+    }
+
+    // CREATE ORDER ID
+    const orderId =
+      "ORDER-" +
+      Date.now() +
+      "-" +
+      crypto.randomUUID().slice(0, 8);
+
+    // SAVE ORDER AND PI PRICE SNAPSHOT
+    const result = await client.query(
       `INSERT INTO customer_orders
        (
          id,
@@ -1716,40 +1855,74 @@ app.post("/api/orders", verifyPiUser, async (req, res) => {
          notes,
          items,
          total,
-         status
+         status,
+         pi_amount,
+         pi_price_rwf,
+         payment_status
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING')
+       VALUES
+       ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        'PENDING', $10, $11, 'UNPAID')
        RETURNING *,
        customer AS customer_name`,
       [
-        "ORDER-" + Date.now(),
+        orderId,
         req.piUser.uid,
         req.piUser.username,
         customerValue,
-        phone,
-        location,
-        notes || "",
-        JSON.stringify(items),
-        orderTotal
+        phoneValue,
+        locationValue,
+        String(notes || ""),
+        JSON.stringify(verifiedItems),
+        orderTotal,
+        piAmount,
+        piPriceRWF
       ]
     );
 
+    await client.query("COMMIT");
+    transactionStarted = false;
+
     return res.status(201).json({
-      message: "Order submitted successfully",
-      order: result.rows[0]
+      success: true,
+      message: "Order created successfully. Pi payment is pending.",
+      order: result.rows[0],
+      payment: {
+        currency: "Pi",
+        pi_amount: piAmount,
+        pi_price_rwf: piPriceRWF,
+        total_rwf: orderTotal,
+        payment_status: "UNPAID"
+      }
     });
 
   } catch (error) {
-    console.error("Submit customer order error:", error.message);
+    if (client && transactionStarted) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error(
+      "Submit customer order error:",
+      error.message
+    );
 
     return res.status(500).json({
-      error: "Failed to submit order"
+      success: false,
+      error: "Failed to create customer order."
     });
+
+  } finally {
+    if (client) {
+      client.release();
+    }
   }
 });
 
 
-// Customer: Get my orders
+// =====================================
+// CUSTOMER: GET MY ORDERS
+// =====================================
+
 app.get("/api/orders/me", verifyPiUser, async (req, res) => {
   try {
     const result = await pool.query(
