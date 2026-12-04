@@ -1139,108 +1139,119 @@ app.get("/api/pi/price", async (req, res) => {
     });
   }
 });
+
 // =====================================
 // GET FRESH PI PRICE SNAPSHOT
-// AUTOMATIC CACHE REFRESH
+// SOURCE: COINMARKETCAP
+// CACHE: 5 MINUTES
 // =====================================
 
 async function getFreshPiPriceSnapshot() {
   const now = Date.now();
 
-  // USE CACHE IF STILL VALID
   if (
     piPriceCache &&
     piPriceCacheTime &&
-    now - piPriceCacheTime < 60000
+    now - piPriceCacheTime < 5 * 60 * 1000
   ) {
-    return { ...piPriceCache };
+    return {
+      ...piPriceCache,
+      cached: true
+    };
   }
 
-  // STEP 1: GET PI PRICE IN USD
-  const piResponse = await fetch(
-    "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=usd&include_last_updated_at=true",
-    {
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "AMANA-HUB/1.0"
-      },
-      signal: AbortSignal.timeout(15000)
-    }
-  );
+  const apiKey = process.env.COINMARKETCAP_API_KEY;
 
-  if (!piResponse.ok) {
+  if (!apiKey) {
+    throw new Error("CoinMarketCap API key is missing.");
+  }
+
+  const apiUrl =
+    "https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/latest?id=35697&convert=USD,RWF";
+
+  const response = await fetch(apiUrl, {
+    method: "GET",
+    headers: {
+      "Accept": "application/json",
+      "X-CMC_PRO_API_KEY": apiKey
+    },
+    signal: AbortSignal.timeout(15000)
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
     throw new Error(
-      `CoinGecko HTTP ${piResponse.status}`
+      data?.status?.error_message ||
+      `CoinMarketCap HTTP ${response.status}`
     );
   }
 
-  const piData = await piResponse.json();
+  if (
+    data?.status?.error_code !== 0 ||
+    !Array.isArray(data?.data)
+  ) {
+    throw new Error(
+      data?.status?.error_message ||
+      "CoinMarketCap returned invalid data."
+    );
+  }
 
-  const piPriceUSD = Number(
-    piData?.["pi-network"]?.usd
+  const piData = data.data.find(
+    coin => Number(coin.id) === 35697
   );
+
+  if (!piData) {
+    throw new Error("Pi Network price was not found.");
+  }
+
+  const usdQuote = piData.quote?.find(
+    quote => quote.symbol === "USD"
+  );
+
+  const rwfQuote = piData.quote?.find(
+    quote => quote.symbol === "RWF"
+  );
+
+  const piPriceUSD = Number(usdQuote?.price);
+  const piPriceRWF = Number(rwfQuote?.price);
 
   if (
     !Number.isFinite(piPriceUSD) ||
-    piPriceUSD <= 0
+    piPriceUSD <= 0 ||
+    !Number.isFinite(piPriceRWF) ||
+    piPriceRWF <= 0
   ) {
-    throw new Error("Invalid Pi USD price.");
+    throw new Error("Invalid Pi price received.");
   }
 
-  // STEP 2: GET USD TO RWF RATE
-  const rateResponse = await fetch(
-    "https://open.er-api.com/v6/latest/USD",
-    {
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "AMANA-HUB/1.0"
-      },
-      signal: AbortSignal.timeout(15000)
-    }
-  );
-
-  if (!rateResponse.ok) {
-    throw new Error(
-      `ExchangeRate HTTP ${rateResponse.status}`
-    );
-  }
-
-  const rateData = await rateResponse.json();
-
-  if (rateData.result !== "success") {
-    throw new Error("Exchange rate request failed.");
-  }
-
-  const usdToRwf = Number(
-    rateData?.rates?.RWF
-  );
-
-  if (
-    !Number.isFinite(usdToRwf) ||
-    usdToRwf <= 0
-  ) {
-    throw new Error("Invalid USD to RWF rate.");
-  }
-
-  // STEP 3: CALCULATE PI PRICE IN RWF
-  const piPriceRWF = piPriceUSD * usdToRwf;
-
-  // STEP 4: UPDATE CACHE
   piPriceCache = {
-    pi_price_usd: piPriceUSD,
-    usd_to_rwf: usdToRwf,
+    success: true,
+
+    pi_price_usd: Number(piPriceUSD.toFixed(8)),
+
+    usd_to_rwf: Number(
+      (piPriceRWF / piPriceUSD).toFixed(2)
+    ),
+
     pi_price_rwf: Number(piPriceRWF.toFixed(2)),
+
     currency: "RWF",
-    source: "CoinGecko + ExchangeRate-API",
+
+    source: "CoinMarketCap API",
+
     price_updated_at:
-      piData["pi-network"].last_updated_at || null,
-    exchange_rate_updated_at:
-      rateData.time_last_update_utc || null
+      rwfQuote?.last_updated ||
+      usdQuote?.last_updated ||
+      null
   };
 
   piPriceCacheTime = Date.now();
 
-  return { ...piPriceCache };
+  return {
+    ...piPriceCache,
+    cached: false
+  };
 }
 // =====================================
 // PI PAYMENT APPROVAL
