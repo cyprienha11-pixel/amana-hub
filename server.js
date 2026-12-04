@@ -1117,7 +1117,109 @@ app.get("/api/pi/price", async (req, res) => {
     });
   }
 });
+// =====================================
+// GET FRESH PI PRICE SNAPSHOT
+// AUTOMATIC CACHE REFRESH
+// =====================================
 
+async function getFreshPiPriceSnapshot() {
+  const now = Date.now();
+
+  // USE CACHE IF STILL VALID
+  if (
+    piPriceCache &&
+    piPriceCacheTime &&
+    now - piPriceCacheTime < 60000
+  ) {
+    return { ...piPriceCache };
+  }
+
+  // STEP 1: GET PI PRICE IN USD
+  const piResponse = await fetch(
+    "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=usd&include_last_updated_at=true",
+    {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "AMANA-HUB/1.0"
+      },
+      signal: AbortSignal.timeout(15000)
+    }
+  );
+
+  if (!piResponse.ok) {
+    throw new Error(
+      `CoinGecko HTTP ${piResponse.status}`
+    );
+  }
+
+  const piData = await piResponse.json();
+
+  const piPriceUSD = Number(
+    piData?.["pi-network"]?.usd
+  );
+
+  if (
+    !Number.isFinite(piPriceUSD) ||
+    piPriceUSD <= 0
+  ) {
+    throw new Error("Invalid Pi USD price.");
+  }
+
+  // STEP 2: GET USD TO RWF RATE
+  const rateResponse = await fetch(
+    "https://open.er-api.com/v6/latest/USD",
+    {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "AMANA-HUB/1.0"
+      },
+      signal: AbortSignal.timeout(15000)
+    }
+  );
+
+  if (!rateResponse.ok) {
+    throw new Error(
+      `ExchangeRate HTTP ${rateResponse.status}`
+    );
+  }
+
+  const rateData = await rateResponse.json();
+
+  if (rateData.result !== "success") {
+    throw new Error("Exchange rate request failed.");
+  }
+
+  const usdToRwf = Number(
+    rateData?.rates?.RWF
+  );
+
+  if (
+    !Number.isFinite(usdToRwf) ||
+    usdToRwf <= 0
+  ) {
+    throw new Error("Invalid USD to RWF rate.");
+  }
+
+  // STEP 3: CALCULATE PI PRICE IN RWF
+  const piPriceRWF = piPriceUSD * usdToRwf;
+
+  // STEP 4: UPDATE CACHE
+  piPriceCache = {
+    pi_price_usd: piPriceUSD,
+    usd_to_rwf: usdToRwf,
+    pi_price_rwf: Number(piPriceRWF.toFixed(2)),
+    currency: "RWF",
+    source: "CoinGecko + ExchangeRate-API",
+    price_updated_at:
+      piData["pi-network"].last_updated_at || null,
+    exchange_rate_updated_at:
+      rateData.time_last_update_utc || null
+  };
+
+  piPriceCacheTime = Date.now();
+
+  return { ...piPriceCache };
+}
 // =====================================
 // PI PAYMENT APPROVAL
 // =====================================
