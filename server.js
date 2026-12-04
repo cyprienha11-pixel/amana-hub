@@ -976,7 +976,7 @@ app.post(
 
 // =====================================
 // LIVE PI PRICE IN RWANDAN FRANCS
-// SOURCE: COINGECKO
+// SOURCE: COINGECKO + EXCHANGE RATE API
 // CACHE: 60 SECONDS
 // =====================================
 
@@ -987,6 +987,7 @@ app.get("/api/pi/price", async (req, res) => {
   try {
     const now = Date.now();
 
+    // Use cached price if still valid
     if (
       piPriceCache &&
       now - piPriceCacheTime < 60000
@@ -998,34 +999,68 @@ app.get("/api/pi/price", async (req, res) => {
       });
     }
 
-    const response = await fetch(
-      "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=rwf&include_last_updated_at=true"
+    // STEP 1: Get Pi price in USD
+    const piResponse = await fetch(
+      "https://api.coingecko.com/api/v3/simple/price?ids=pi-network&vs_currencies=usd&include_last_updated_at=true"
     );
 
-    if (!response.ok) {
-      throw new Error(
-        "CoinGecko price service unavailable"
-      );
+    if (!piResponse.ok) {
+      throw new Error("CoinGecko service unavailable");
     }
 
-    const data = await response.json();
+    const piData = await piResponse.json();
 
-    const price = Number(
-      data?.["pi-network"]?.rwf
+    const piPriceUSD = Number(
+      piData?.["pi-network"]?.usd
     );
 
-    if (!Number.isFinite(price) || price <= 0) {
-      throw new Error(
-        "Pi price in RWF is unavailable"
-      );
+    if (
+      !Number.isFinite(piPriceUSD) ||
+      piPriceUSD <= 0
+    ) {
+      throw new Error("Invalid Pi USD price");
     }
 
+    // STEP 2: Get USD to RWF exchange rate
+    const rateResponse = await fetch(
+      "https://open.er-api.com/v6/latest/USD"
+    );
+
+    if (!rateResponse.ok) {
+      throw new Error("Exchange rate service unavailable");
+    }
+
+    const rateData = await rateResponse.json();
+
+    if (rateData.result !== "success") {
+      throw new Error("Exchange rate request failed");
+    }
+
+    const usdToRwf = Number(
+      rateData?.rates?.RWF
+    );
+
+    if (
+      !Number.isFinite(usdToRwf) ||
+      usdToRwf <= 0
+    ) {
+      throw new Error("Invalid USD to RWF rate");
+    }
+
+    // STEP 3: Calculate Pi price in RWF
+    const piPriceRWF = piPriceUSD * usdToRwf;
+
+    // Save result in cache
     piPriceCache = {
-      pi_price_rwf: price,
+      pi_price_usd: piPriceUSD,
+      usd_to_rwf: usdToRwf,
+      pi_price_rwf: Number(piPriceRWF.toFixed(2)),
       currency: "RWF",
-      source: "CoinGecko",
+      source: "CoinGecko + ExchangeRate-API",
       price_updated_at:
-        data["pi-network"].last_updated_at || null
+        piData["pi-network"].last_updated_at || null,
+      exchange_rate_updated_at:
+        rateData.time_last_update_utc || null
     };
 
     piPriceCacheTime = now;
@@ -1044,7 +1079,8 @@ app.get("/api/pi/price", async (req, res) => {
 
     return res.status(503).json({
       success: false,
-      error: "Unable to retrieve current Pi price in RWF"
+      error: "Unable to retrieve current Pi price in RWF",
+      details: error.message
     });
   }
 });
