@@ -123,24 +123,52 @@ app.get("/api/auth/verify", async (req, res) => {
 
 // =====================================
 // VERIFY PI USER BEFORE PROTECTED ROUTES
+// WITH TIMEOUT AND DIAGNOSTIC LOGS
 // =====================================
 
 async function verifyPiUser(req, res, next) {
+  const startedAt = Date.now();
+
   try {
+    console.log("PI AUTH START:", req.method, req.path);
+
     const authHeader = req.headers.authorization;
 
     if (!authHeader) {
+      console.error("PI AUTH FAILED: Missing authorization");
+
       return res.status(401).json({
         success: false,
         error: "Pi authentication required"
       });
     }
 
-    const response = await fetch(`${PI_API_BASE}/me`, {
-      headers: {
-        Authorization: authHeader
-      }
-    });
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+      controller.abort();
+    }, 10000);
+
+    let response;
+
+    try {
+      response = await fetch(`${PI_API_BASE}/me`, {
+        headers: {
+          Authorization: authHeader
+        },
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    console.log(
+      "PI AUTH RESPONSE:",
+      response.status,
+      "TIME:",
+      Date.now() - startedAt,
+      "ms"
+    );
 
     if (!response.ok) {
       return res.status(401).json({
@@ -160,14 +188,33 @@ async function verifyPiUser(req, res, next) {
 
     req.piUser = piUser;
 
-    next();
+    console.log(
+      "PI AUTH SUCCESS:",
+      piUser.username,
+      "TIME:",
+      Date.now() - startedAt,
+      "ms"
+    );
+
+    return next();
 
   } catch (error) {
-    console.error("Pi verification error:", error.message);
+    console.error(
+      "PI AUTH ERROR:",
+      error.name,
+      error.message,
+      "TIME:",
+      Date.now() - startedAt,
+      "ms"
+    );
 
-    return res.status(500).json({
+    return res.status(
+      error.name === "AbortError" ? 504 : 500
+    ).json({
       success: false,
-      error: "Pi authentication verification failed"
+      error: error.name === "AbortError"
+        ? "Pi authentication timed out."
+        : "Pi authentication verification failed."
     });
   }
 }
