@@ -1358,6 +1358,10 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
     }
 
     // GET PAYMENT DETAILS FROM PI SERVER
+    // GET PAYMENT DETAILS FROM PI SERVER
+    console.log("PI APPROVAL: Payment ID received:", Boolean(paymentId));
+    console.log("PI APPROVAL: API key configured:", Boolean(PI_API_KEY));
+
     const paymentResponse = await fetch(
       `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
       {
@@ -1369,7 +1373,19 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
 
     const piPayment = await paymentResponse.json().catch(() => ({}));
 
+    console.log("PI PAYMENT LOOKUP:", {
+      httpStatus: paymentResponse.status,
+      success: paymentResponse.ok,
+      hasIdentifier: Boolean(piPayment.identifier),
+      hasUserUid: Boolean(piPayment.user_uid),
+      hasOrderId: Boolean(piPayment.metadata?.orderId),
+      amount: piPayment.amount,
+      error: piPayment.error || piPayment.message || null
+    });
+
     if (!paymentResponse.ok) {
+      console.error("PI PAYMENT LOOKUP FAILED:", piPayment);
+
       return res.status(502).json({
         success: false,
         error: "Could not verify payment with Pi Server."
