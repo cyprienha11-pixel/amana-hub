@@ -2532,6 +2532,7 @@ app.get(
   adminOnly,
   async (req, res) => {
     try {
+
       const result = await pool.query(
         `SELECT *,
          customer AS customer_name
@@ -2539,18 +2540,26 @@ app.get(
          ORDER BY created_at DESC`
       );
 
-      return res.json(result.rows);
+      return res.json({
+        success: true,
+        orders: result.rows
+      });
 
     } catch (error) {
-      console.error("Admin orders error:", error.message);
+
+      console.error(
+        "Admin orders error:",
+        error.message
+      );
 
       return res.status(500).json({
+        success: false,
         error: "Failed to load customer orders"
       });
+
     }
   }
 );
-
 
 // Admin: Update customer order status
 app.patch(
