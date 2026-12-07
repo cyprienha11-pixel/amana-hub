@@ -2561,7 +2561,7 @@ app.get(
   }
 );
 
-// Admin: Update customer order status
+// Admin: Update customer order fulfillment status
 app.patch(
   "/api/admin/orders/:id/status",
   verifyPiUser,
@@ -2580,13 +2580,14 @@ app.patch(
 
       if (!allowedStatuses.includes(status)) {
         return res.status(400).json({
-          error: "Invalid order status"
+          success: false,
+          error: "Invalid fulfillment status"
         });
       }
 
       const result = await pool.query(
         `UPDATE customer_orders
-         SET status = $1
+         SET fulfillment_status = $1
          WHERE id = $2
          RETURNING *,
          customer AS customer_name`,
@@ -2595,20 +2596,26 @@ app.patch(
 
       if (result.rows.length === 0) {
         return res.status(404).json({
+          success: false,
           error: "Order not found"
         });
       }
 
       return res.json({
-        message: "Order status updated successfully",
+        success: true,
+        message: "Order fulfillment status updated successfully",
         order: result.rows[0]
       });
 
     } catch (error) {
-      console.error("Update order status error:", error.message);
+      console.error(
+        "Update order fulfillment status error:",
+        error.message
+      );
 
       return res.status(500).json({
-        error: "Failed to update order status"
+        success: false,
+        error: "Failed to update order fulfillment status"
       });
     }
   }
