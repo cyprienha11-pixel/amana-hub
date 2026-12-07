@@ -2589,15 +2589,35 @@ app.patch(
         `UPDATE customer_orders
          SET fulfillment_status = $1
          WHERE id = $2
+         AND (
+           $1 = 'REJECTED'
+           OR UPPER(COALESCE(payment_status, '')) = 'COMPLETED'
+         )
          RETURNING *,
          customer AS customer_name`,
         [status, id]
       );
 
       if (result.rows.length === 0) {
-        return res.status(404).json({
+
+        const existingOrder = await pool.query(
+          `SELECT id, payment_status
+           FROM customer_orders
+           WHERE id = $1`,
+          [id]
+        );
+
+        if (existingOrder.rows.length === 0) {
+          return res.status(404).json({
+            success: false,
+            error: "Order not found"
+          });
+        }
+
+        return res.status(409).json({
           success: false,
-          error: "Order not found"
+          error: "Payment must be completed before processing this order.",
+          payment_status: existingOrder.rows[0].payment_status
         });
       }
 
@@ -2620,7 +2640,6 @@ app.patch(
     }
   }
 );
-
 
 // =====================================
 // GLOBAL ERROR HANDLER
