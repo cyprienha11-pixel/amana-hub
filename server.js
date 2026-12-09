@@ -2142,6 +2142,129 @@ app.get(
   }
 );
 
+// =====================================
+// ADMIN: UPLOAD PRODUCT IMAGE
+// =====================================
+
+app.post(
+  "/api/admin/products/upload-image",
+  verifyPiUser,
+  adminOnly,
+  upload.single("image"),
+  async (req, res) => {
+
+    try {
+
+      const file = req.file;
+
+      if (!file) {
+        return res.status(400).json({
+          success: false,
+          error: "Please select a product image."
+        });
+      }
+
+      // Maximum file size: 5 MB
+      if (file.size > 5 * 1024 * 1024) {
+        return res.status(400).json({
+          success: false,
+          error: "Image must not exceed 5 MB."
+        });
+      }
+
+      const buffer = file.buffer;
+
+      // JPEG signature
+      const isJpeg =
+        buffer.length >= 3 &&
+        buffer[0] === 0xFF &&
+        buffer[1] === 0xD8 &&
+        buffer[2] === 0xFF;
+
+      // PNG signature
+      const isPng =
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4E &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0D &&
+        buffer[5] === 0x0A &&
+        buffer[6] === 0x1A &&
+        buffer[7] === 0x0A;
+
+      // WEBP signature
+      const isWebp =
+        buffer.length >= 12 &&
+        buffer.toString("ascii", 0, 4) === "RIFF" &&
+        buffer.toString("ascii", 8, 12) === "WEBP";
+
+      let extension;
+      let contentType;
+
+      if (isJpeg && file.mimetype === "image/jpeg") {
+        extension = "jpg";
+        contentType = "image/jpeg";
+      } else if (isPng && file.mimetype === "image/png") {
+        extension = "png";
+        contentType = "image/png";
+      } else if (isWebp && file.mimetype === "image/webp") {
+        extension = "webp";
+        contentType = "image/webp";
+      } else {
+        return res.status(400).json({
+          success: false,
+          error: "Only valid JPEG, PNG and WebP images are allowed."
+        });
+      }
+
+      const storagePath =
+        "products/" +
+        crypto.randomUUID() +
+        "." +
+        extension;
+
+      const uploadResult = await supabase.storage
+        .from(PRODUCT_IMAGES_BUCKET)
+        .upload(
+          storagePath,
+          buffer,
+          {
+            contentType: contentType,
+            upsert: false
+          }
+        );
+
+      if (uploadResult.error) {
+        throw new Error(uploadResult.error.message);
+      }
+
+      const publicResult = supabase.storage
+        .from(PRODUCT_IMAGES_BUCKET)
+        .getPublicUrl(storagePath);
+
+      return res.status(201).json({
+        success: true,
+        message: "Product image uploaded successfully.",
+        imageUrl: publicResult.data.publicUrl,
+        path: storagePath
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Product image upload error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to upload product image."
+      });
+
+    }
+  }
+);
 
 // Admin: Add product
 app.post(
