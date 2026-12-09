@@ -1942,9 +1942,13 @@ app.post("/api/agents/sales", verifyPiUser, async (req, res) => {
     const commission = qty * 300;
     const salesValue = qty * product.price;
 
+    // Generate unique sale ID
+    const saleId = `SALE-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
     const result = await pool.query(
       `INSERT INTO agent_sales
        (
+         id,
          pi_user_id,
          pi_username,
          product_id,
@@ -1954,9 +1958,10 @@ app.post("/api/agents/sales", verifyPiUser, async (req, res) => {
          commission,
          status
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING')
        RETURNING *`,
       [
+        saleId,
         piUserId,
         piUsername,
         productId,
@@ -2085,7 +2090,6 @@ app.get(
     }
   }
 );
-
 
 // =====================================
 // MARKETPLACE PRODUCTS
