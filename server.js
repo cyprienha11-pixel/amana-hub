@@ -2493,32 +2493,35 @@ app.post("/api/orders", verifyPiUser, async (req, res) => {
   }
 });
 
-
 // =====================================
-// CUSTOMER: GET MY ORDERS
+// CUSTOMER: GET MY NOTIFICATIONS
 // =====================================
 
-app.get("/api/orders/me", verifyPiUser, async (req, res) => {
+app.get("/api/notifications/me", verifyPiUser, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT *,
-       customer AS customer_name
-       FROM customer_orders
+      `SELECT *
+       FROM customer_notifications
        WHERE pi_user_id = $1
        ORDER BY created_at DESC`,
       [req.piUser.uid]
     );
 
-    return res.json(result.rows);
+    return res.json({
+      success: true,
+      notifications: result.rows
+    });
 
   } catch (error) {
-    console.error("My orders error:", error.message);
+    console.error("My notifications error:", error.message);
 
     return res.status(500).json({
-      error: "Failed to load your orders"
+      success: false,
+      error: "Failed to load notifications"
     });
   }
 });
+
 
 
 // =====================================
