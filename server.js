@@ -2585,6 +2585,25 @@ app.patch(
         });
       }
 
+      // Get existing order information
+      const previousOrder = await pool.query(
+        `SELECT id, payment_status, fulfillment_status, pi_user_id
+         FROM customer_orders
+         WHERE id = $1`,
+        [id]
+      );
+
+      if (previousOrder.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: "Order not found"
+        });
+      }
+
+      const oldStatus =
+        previousOrder.rows[0].fulfillment_status;
+
+      // Update fulfillment status
       const result = await pool.query(
         `UPDATE customer_orders
          SET fulfillment_status = $1
@@ -2599,26 +2618,37 @@ app.patch(
       );
 
       if (result.rows.length === 0) {
-
-        const existingOrder = await pool.query(
-          `SELECT id, payment_status
-           FROM customer_orders
-           WHERE id = $1`,
-          [id]
-        );
-
-        if (existingOrder.rows.length === 0) {
-          return res.status(404).json({
-            success: false,
-            error: "Order not found"
-          });
-        }
-
         return res.status(409).json({
           success: false,
           error: "Payment must be completed before processing this order.",
-          payment_status: existingOrder.rows[0].payment_status
+          payment_status: previousOrder.rows[0].payment_status
         });
+      }
+
+      // Create notification only when status changes
+      if (
+        oldStatus !== status &&
+        previousOrder.rows[0].pi_user_id
+      ) {
+        try {
+          await pool.query(
+            `INSERT INTO customer_notifications
+             (order_id, pi_user_id, notification_type, title, message)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [
+              id,
+              previousOrder.rows[0].pi_user_id,
+              status,
+              "Order Status Updated",
+              `Your order ${id} is now ${status}.`
+            ]
+          );
+        } catch (notificationError) {
+          console.error(
+            "Customer notification error:",
+            notificationError.message
+          );
+        }
       }
 
       return res.json({
@@ -2640,6 +2670,7 @@ app.patch(
     }
   }
 );
+      
 
 // =====================================
 // GLOBAL ERROR HANDLER
