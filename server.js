@@ -36,6 +36,7 @@ const supabase = createClient(
 );
 
 const STORAGE_BUCKET = "agent-documents";
+const PRODUCT_IMAGES_BUCKET = "product-images";
 
 // =====================================
 // MULTER FILE UPLOAD CONFIGURATION
