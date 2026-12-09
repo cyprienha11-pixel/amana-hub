@@ -2522,7 +2522,55 @@ app.get("/api/notifications/me", verifyPiUser, async (req, res) => {
   }
 });
 
+// =====================================
+// CUSTOMER: MARK NOTIFICATION AS READ
+// =====================================
 
+app.patch(
+  "/api/notifications/:id/read",
+  verifyPiUser,
+  async (req, res) => {
+    try {
+
+      const { id } = req.params;
+
+      const result = await pool.query(
+        `UPDATE customer_notifications
+         SET is_read = TRUE
+         WHERE id = $1
+         AND pi_user_id = $2
+         RETURNING *`,
+        [id, req.piUser.uid]
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: "Notification not found"
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: "Notification marked as read",
+        notification: result.rows[0]
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Mark notification as read error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to mark notification as read"
+      });
+
+    }
+  }
+);
 
 // =====================================
 // ADMIN CUSTOMER ORDERS
