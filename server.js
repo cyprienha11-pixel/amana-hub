@@ -2266,13 +2266,18 @@ app.post(
   }
 );
 
-// Admin: Add product
+// =====================================
+// ADMIN: ADD PRODUCT
+// =====================================
+
 app.post(
   "/api/admin/products",
   verifyPiUser,
   adminOnly,
   async (req, res) => {
+
     try {
+
       const {
         name,
         description,
@@ -2285,14 +2290,16 @@ app.post(
         !Number.isFinite(Number(price)) ||
         Number(price) <= 0
       ) {
+
         return res.status(400).json({
           error: "Product name and valid price are required"
         });
+
       }
 
       const result = await pool.query(
         `INSERT INTO products
-         (name, description, price, image)
+         (name, description, price, image_url)
          VALUES ($1, $2, $3, $4)
          RETURNING *`,
         [
@@ -2309,12 +2316,18 @@ app.post(
       });
 
     } catch (error) {
-      console.error("Add product error:", error.message);
+
+      console.error(
+        "Add product error:",
+        error.message
+      );
 
       return res.status(500).json({
         error: "Failed to add product"
       });
+
     }
+
   }
 );
 
