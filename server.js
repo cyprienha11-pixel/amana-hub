@@ -2858,25 +2858,41 @@ app.patch(
       const oldStatus =
         previousOrder.rows[0].fulfillment_status;
 
+      const paymentStatus = String(
+        previousOrder.rows[0].payment_status || ""
+      ).trim().toUpperCase();
+
+      console.log("ORDER STATUS UPDATE:", {
+        id,
+        paymentStatus,
+        requestedStatus: status
+      });
+
+      // Payment must be completed before processing
+      if (
+        status !== "REJECTED" &&
+        paymentStatus !== "COMPLETED"
+      ) {
+        return res.status(409).json({
+          success: false,
+          error: "Payment must be completed before processing this order.",
+          payment_status: paymentStatus
+        });
+      }
+
       // Update fulfillment status
       const result = await pool.query(
         `UPDATE customer_orders
          SET fulfillment_status = $1
          WHERE id = $2
-         AND (
-           $1 = 'REJECTED'
-           OR UPPER(COALESCE(payment_status, '')) = 'COMPLETED'
-         )
-         RETURNING *,
-         customer AS customer_name`,
+         RETURNING *`,
         [status, id]
       );
 
       if (result.rows.length === 0) {
-        return res.status(409).json({
+        return res.status(404).json({
           success: false,
-          error: "Payment must be completed before processing this order.",
-          payment_status: previousOrder.rows[0].payment_status
+          error: "Order update failed"
         });
       }
 
@@ -2924,8 +2940,7 @@ app.patch(
       });
     }
   }
-);
-      
+);  
 
 // =====================================
 // GLOBAL ERROR HANDLER
