@@ -2646,6 +2646,56 @@ app.post("/api/orders", verifyPiUser, async (req, res) => {
     }
   }
 });
+// =====================================
+// CUSTOMER: GET MY ORDERS
+// PI AUTHENTICATION REQUIRED
+// =====================================
+
+app.get(
+  "/api/orders/me",
+  verifyPiUser,
+  async (req, res) => {
+    try {
+      console.log(
+        "MY ORDERS REQUEST:",
+        req.piUser.username,
+        req.piUser.uid
+      );
+
+      const result = await pool.query(
+        `SELECT *,
+         customer AS customer_name
+         FROM customer_orders
+         WHERE pi_user_id = $1
+         ORDER BY created_at DESC`,
+        [req.piUser.uid]
+      );
+
+      console.log(
+        "MY ORDERS SUCCESS:",
+        req.piUser.username,
+        "ORDERS:",
+        result.rows.length
+      );
+
+      return res.json({
+        success: true,
+        orders: result.rows
+      });
+
+    } catch (error) {
+      console.error(
+        "My orders error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to load your orders."
+      });
+    }
+  }
+);
 
 // =====================================
 // CUSTOMER: GET MY NOTIFICATIONS
