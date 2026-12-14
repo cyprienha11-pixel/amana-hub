@@ -1616,6 +1616,14 @@ app.post("/api/payments/complete", async (req, res) => {
       txid
     } = req.body || {};
 
+    // PAYMENT COMPLETION DIAGNOSTICS
+    console.log("PAYMENT COMPLETION START:", {
+      hasPaymentId: Boolean(paymentId),
+      hasTxid: Boolean(txid),
+      apiKeyConfigured: Boolean(PI_API_KEY),
+      time: new Date().toISOString()
+    });
+
     if (
       !paymentId ||
       typeof paymentId !== "string" ||
@@ -1623,11 +1631,18 @@ app.post("/api/payments/complete", async (req, res) => {
       typeof txid !== "string" ||
       !PI_API_KEY
     ) {
+      console.error("PAYMENT COMPLETION VALIDATION FAILED:", {
+        hasPaymentId: Boolean(paymentId),
+        hasTxid: Boolean(txid),
+        apiKeyConfigured: Boolean(PI_API_KEY)
+      });
+
       return res.status(400).json({
         success: false,
         error: "Valid payment ID, transaction ID and Pi API configuration are required."
       });
     }
+
 
     // GET VERIFIED PAYMENT FROM PI SERVER
     const paymentResponse = await fetch(
