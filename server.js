@@ -1600,6 +1600,141 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
   }
 });
 
+// =====================================
+// PI PAYMENT DIAGNOSTICS
+// READ-ONLY VERIFICATION
+// =====================================
+
+app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
+  try {
+    const { orderId } = req.body || {};
+
+    if (
+      !orderId ||
+      typeof orderId !== "string" ||
+      !PI_API_KEY
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Valid order ID and Pi API configuration are required."
+      });
+    }
+
+    // FIND ORDER BELONGING TO AUTHENTICATED USER
+    const orderResult = await pool.query(
+      `SELECT id, pi_user_id, payment_id, pi_amount,
+              payment_status, status, txid
+       FROM customer_orders
+       WHERE id = $1
+       AND pi_user_id = $2`,
+      [orderId, req.piUser.uid]
+    );
+
+    if (orderResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: "Order not found."
+      });
+    }
+
+    const order = orderResult.rows[0];
+
+    if (!order.payment_id) {
+      return res.status(404).json({
+        success: false,
+        error: "No payment ID linked to this order."
+      });
+    }
+
+    // READ PAYMENT FROM PI SERVER
+    const paymentResponse = await fetch(
+      `${PI_API_BASE}/payments/${encodeURIComponent(order.payment_id)}`,
+      {
+        headers: {
+          Authorization: `Key ${PI_API_KEY}`
+        }
+      }
+    );
+
+    const piPayment = await paymentResponse.json().catch(() => ({}));
+
+    if (!paymentResponse.ok) {
+      console.error("PAYMENT DIAGNOSTICS LOOKUP FAILED:", {
+        httpStatus: paymentResponse.status,
+        error: piPayment.error || piPayment.message || null
+      });
+
+      return res.status(502).json({
+        success: false,
+        error: "Could not retrieve payment from Pi Server."
+      });
+    }
+
+    // VERIFY PAYMENT IDENTITY
+    if (
+      piPayment.identifier !== order.payment_id ||
+      piPayment.user_uid !== req.piUser.uid ||
+      String(piPayment.metadata?.orderId) !== String(order.id)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Pi payment identity does not match this order."
+      });
+    }
+
+    // VERIFY PAYMENT AMOUNT
+    const amountMatches =
+      Math.round(Number(piPayment.amount) * 10000000) ===
+      Math.round(Number(order.pi_amount) * 10000000);
+
+    if (!amountMatches) {
+      return res.status(409).json({
+        success: false,
+        error: "Pi payment amount does not match the order."
+      });
+    }
+
+    // READ-ONLY RESULT
+    console.log("PAYMENT DIAGNOSTICS RESULT:", {
+      orderId: order.id,
+      paymentId: order.payment_id,
+      paymentStatus: order.payment_status,
+      piStatus: piPayment.status,
+      transactionExists: Boolean(piPayment.transaction),
+      transactionVerified: Boolean(piPayment.transaction?.verified),
+      developerApproved: Boolean(piPayment.status?.developer_approved),
+      developerCompleted: Boolean(piPayment.status?.developer_completed)
+    });
+
+    return res.json({
+      success: true,
+      readOnly: true,
+      order: {
+        id: order.id,
+        paymentStatus: order.payment_status,
+        status: order.status,
+        databaseTxidExists: Boolean(order.txid)
+      },
+      piPayment: {
+        identifier: piPayment.identifier,
+        amount: piPayment.amount,
+        status: piPayment.status,
+        transaction: piPayment.transaction ? {
+          verified: piPayment.transaction.verified,
+          txid: piPayment.transaction.txid || null
+        } : null
+      }
+    });
+
+  } catch (error) {
+    console.error("PAYMENT DIAGNOSTICS ERROR:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      error: "Payment diagnostics failed."
+    });
+  }
+});
 
 // =====================================
 // PI PAYMENT COMPLETION
