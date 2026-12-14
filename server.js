@@ -1473,47 +1473,75 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // PREVENT PAYMENT REUSE
-    if (
-      order.payment_id &&
-      order.payment_id !== paymentId
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+    // =====================================
+// PREVENT PAYMENT REUSE
+// ALLOW SAFE RETRY AFTER VERIFIED CANCELLATION
+// =====================================
 
-      return res.status(409).json({
-        success: false,
-        error: "Another payment is already linked to this order."
-      });
-    }
+const previousPaymentCancelled =
+  order.payment_status === "CANCELLED";
 
-    if (order.status === "PAID") {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+// PREVENT REUSE OF THE SAME CANCELLED PAYMENT
+if (
+  previousPaymentCancelled &&
+  order.payment_id === paymentId
+) {
+  await client.query("ROLLBACK");
+  transactionStarted = false;
 
-      return res.json({
-        success: true,
-        message: "Order is already paid."
-      });
-    }
+  return res.status(409).json({
+    success: false,
+    error: "A cancelled payment cannot be reused. Start a new Pi payment."
+  });
+}
 
-    if (
-      !["UNPAID", "APPROVAL_PENDING", "APPROVED"].includes(
-        order.payment_status
-      ) ||
-      order.status !== "PENDING"
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+// PREVENT ANOTHER PAYMENT WHILE ONE IS ACTIVE
+if (
+  order.payment_id &&
+  order.payment_id !== paymentId &&
+  !previousPaymentCancelled
+) {
+  await client.query("ROLLBACK");
+  transactionStarted = false;
 
-      return res.status(409).json({
-        success: false,
-        error: "Order is not available for payment."
-      });
-    }
+  return res.status(409).json({
+    success: false,
+    error: "Another payment is already linked to this order."
+  });
+}
 
-    const alreadyApproved =
-      piPayment.status?.developer_approved === true;
+// PREVENT PAYMENT AFTER ORDER IS PAID
+if (order.status === "PAID") {
+  await client.query("ROLLBACK");
+  transactionStarted = false;
+
+  return res.json({
+    success: true,
+    message: "Order is already paid."
+  });
+}
+
+// VERIFY ORDER PAYMENT STATUS
+if (
+  ![
+    "UNPAID",
+    "APPROVAL_PENDING",
+    "APPROVED",
+    "CANCELLED"
+  ].includes(order.payment_status) ||
+  order.status !== "PENDING"
+) {
+  await client.query("ROLLBACK");
+  transactionStarted = false;
+
+  return res.status(409).json({
+    success: false,
+    error: "Order is not available for payment."
+  });
+}
+
+const alreadyApproved =
+  piPayment.status?.developer_approved === true;
 
     // SAVE PAYMENT ID BEFORE APPROVAL
     await client.query(
