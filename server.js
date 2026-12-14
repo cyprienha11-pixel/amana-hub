@@ -1737,6 +1737,169 @@ app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
 });
 
 // =====================================
+// PI PAYMENT CANCELLATION
+// VERIFY BEFORE DATABASE UPDATE
+// =====================================
+
+app.post("/api/payments/cancel", verifyPiUser, async (req, res) => {
+  let client;
+
+  try {
+    const { paymentId } = req.body || {};
+
+    if (
+      !paymentId ||
+      typeof paymentId !== "string" ||
+      !PI_API_KEY
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Valid payment ID and Pi API configuration are required."
+      });
+    }
+
+    // GET PAYMENT FROM PI SERVER
+    const response = await fetch(
+      `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
+      {
+        headers: {
+          Authorization: `Key ${PI_API_KEY}`
+        }
+      }
+    );
+
+    const payment = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      return res.status(502).json({
+        success: false,
+        error: "Could not verify payment cancellation with Pi Server."
+      });
+    }
+
+    // VERIFY PAYMENT IDENTITY
+    if (
+      payment.identifier !== paymentId ||
+      payment.user_uid !== req.piUser.uid ||
+      !payment.metadata?.orderId
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Payment identity is invalid."
+      });
+    }
+
+    // VERIFY ACTUAL CANCELLATION
+    if (
+      payment.status?.cancelled !== true &&
+      payment.status?.user_cancelled !== true
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Pi Server has not confirmed cancellation."
+      });
+    }
+
+    // NEVER CANCEL A COMPLETED TRANSACTION
+    if (
+      payment.status?.developer_completed === true ||
+      payment.status?.transaction_verified === true ||
+      payment.transaction?.verified === true
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "A verified transaction cannot be cancelled."
+      });
+    }
+
+    const orderId = String(payment.metadata.orderId);
+
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+
+    const orderResult = await client.query(
+      `SELECT *
+       FROM customer_orders
+       WHERE id = $1
+       AND pi_user_id = $2
+       FOR UPDATE`,
+      [orderId, req.piUser.uid]
+    );
+
+    if (orderResult.rows.length === 0) {
+      await client.query("ROLLBACK");
+
+      return res.status(404).json({
+        success: false,
+        error: "Customer order not found."
+      });
+    }
+
+    const order = orderResult.rows[0];
+
+    if (order.status === "PAID") {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        success: false,
+        error: "A paid order cannot be cancelled."
+      });
+    }
+
+    if (order.payment_id !== paymentId) {
+      await client.query("ROLLBACK");
+
+      return res.status(409).json({
+        success: false,
+        error: "Payment does not match the order."
+      });
+    }
+
+    // RELEASE CANCELLED PAYMENT FOR SAFE RETRY
+    await client.query(
+      `UPDATE customer_orders
+       SET payment_id = NULL,
+           payment_status = 'CANCELLED',
+           payment_updated_at = NOW()
+       WHERE id = $1
+       AND pi_user_id = $2
+       AND payment_id = $3`,
+      [orderId, req.piUser.uid, paymentId]
+    );
+
+    await client.query("COMMIT");
+
+    console.log("PI PAYMENT CANCELLED:", {
+      orderId,
+      paymentId
+    });
+
+    return res.json({
+      success: true,
+      payment_status: "CANCELLED",
+      message: "Payment cancellation verified."
+    });
+
+  } catch (error) {
+    if (client) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error("PI PAYMENT CANCELLATION ERROR:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      error: "Payment cancellation could not be processed."
+    });
+
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+});
+// =====================================
 // PI PAYMENT COMPLETION
 // VERIFY BLOCKCHAIN TRANSACTION
 // =====================================
