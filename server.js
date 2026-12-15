@@ -2701,18 +2701,17 @@ app.post(
 );
 
 // =====================================
-// ADMIN: UPDATE PRODUCT
+// ADMIN: ADD PRODUCT
+// FIX REQUIRED PRODUCT ID
 // =====================================
 
-app.patch(
-  "/api/admin/products/:id",
+app.post(
+  "/api/admin/products",
   verifyPiUser,
   adminOnly,
   async (req, res) => {
 
     try {
-
-      const { id } = req.params;
 
       const {
         name,
@@ -2722,72 +2721,60 @@ app.patch(
       } = req.body || {};
 
       if (
-        name !== undefined &&
-        (typeof name !== "string" || !name.trim())
+        typeof name !== "string" ||
+        !name.trim() ||
+        !Number.isFinite(Number(price)) ||
+        Number(price) <= 0
       ) {
+
         return res.status(400).json({
           success: false,
-          error: "Product name is required."
+          error: "Product name and valid price are required."
         });
+
       }
 
-      if (
-        price !== undefined &&
-        (
-          !Number.isFinite(Number(price)) ||
-          Number(price) <= 0
-        )
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: "Please enter a valid product price."
-        });
-      }
+      // GENERATE UNIQUE PRODUCT ID
+      const productId =
+        "product-" + crypto.randomUUID();
 
       const result = await pool.query(
-        `UPDATE products
-         SET
-           name = COALESCE($1, name),
-           description = COALESCE($2, description),
-           price = COALESCE($3, price),
-           image_url = COALESCE($4, image_url),
-           updated_at = NOW()
-         WHERE id = $5
+        `INSERT INTO products
+         (
+           id,
+           name,
+           description,
+           price,
+           image_url,
+           active
+         )
+         VALUES ($1, $2, $3, $4, $5, TRUE)
          RETURNING *`,
         [
-          name !== undefined ? name.trim() : null,
-          description !== undefined ? description : null,
-          price !== undefined ? Number(price) : null,
-          image !== undefined ? image : null,
-          id
+          productId,
+          name.trim(),
+          description || "",
+          Number(price),
+          image || ""
         ]
       );
 
-      if (result.rows.length === 0) {
-
-        return res.status(404).json({
-          success: false,
-          error: "Product not found."
-        });
-
-      }
-
-      return res.status(200).json({
+      return res.status(201).json({
         success: true,
-        message: "Product updated successfully.",
+        message: "Product added successfully.",
         product: result.rows[0]
       });
 
     } catch (error) {
 
       console.error(
-        "Update product error:",
+        "Add product error:",
         error
       );
 
       return res.status(500).json({
         success: false,
-        error: "Failed to update product."
+        error: "Failed to add product: " + error.message
       });
 
     }
