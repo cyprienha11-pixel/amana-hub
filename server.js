@@ -1334,6 +1334,111 @@ async function getFreshPiPriceSnapshot() {
     cached: false
   };
 }
+// =====================================
+// PI PAYMENT DIAGNOSTICS
+// READ-ONLY VERIFICATION
+// =====================================
+
+app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
+
+  try {
+
+    const { orderId } = req.body || {};
+
+    if (!orderId || !PI_API_KEY) {
+      return res.status(400).json({
+        success: false,
+        error: "Order ID and Pi API configuration are required."
+      });
+    }
+
+    // FIND CUSTOMER ORDER
+    const orderResult = await pool.query(
+      `SELECT *
+       FROM customer_orders
+       WHERE id = $1
+       AND pi_user_id = $2`,
+      [orderId, req.piUser.uid]
+    );
+
+    if (orderResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: "Customer order not found."
+      });
+    }
+
+    const order = orderResult.rows[0];
+
+    if (!order.payment_id) {
+      return res.status(400).json({
+        success: false,
+        error: "No Pi payment ID is linked to this order."
+      });
+    }
+
+    // GET PAYMENT FROM PI SERVER
+    const paymentResponse = await fetch(
+      `${PI_API_BASE}/payments/${encodeURIComponent(order.payment_id)}`,
+      {
+        headers: {
+          Authorization: `Key ${PI_API_KEY}`
+        }
+      }
+    );
+
+    const piPayment = await paymentResponse.json().catch(() => ({}));
+
+    if (!paymentResponse.ok) {
+      return res.status(502).json({
+        success: false,
+        error: "Pi Server payment lookup failed.",
+        piHttpStatus: paymentResponse.status
+      });
+    }
+
+    // VERIFY PAYMENT IDENTITY
+    const identityValid =
+      piPayment.identifier === order.payment_id &&
+      piPayment.user_uid === req.piUser.uid &&
+      String(piPayment.metadata?.orderId) === String(order.id);
+
+    // VERIFY PAYMENT AMOUNT
+    const amountValid =
+      Number.isFinite(Number(piPayment.amount)) &&
+      Math.round(Number(piPayment.amount) * 10000000) ===
+      Math.round(Number(order.pi_amount) * 10000000);
+
+    return res.json({
+      success: true,
+      readOnly: true,
+      orderId: order.id,
+      paymentId: order.payment_id,
+      identityVerified: identityValid,
+      amountVerified: amountValid,
+      transactionVerified: Boolean(piPayment.transaction?.txid),
+      piPaymentStatus: piPayment.status || null,
+      txid: piPayment.transaction?.txid || null,
+      database: {
+        orderStatus: order.status,
+        paymentStatus: order.payment_status,
+        fulfillmentStatus: order.fulfillment_status
+      },
+      message: "READ-ONLY diagnostics completed. No database changes were made."
+    });
+
+  } catch (error) {
+
+    console.error("PI PAYMENT DIAGNOSTICS ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      error: "Payment diagnostics failed."
+    });
+
+  }
+
+});
 
 // =====================================
 // PI PAYMENT APPROVAL
@@ -1358,7 +1463,6 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // GET PAYMENT DETAILS FROM PI SERVER
     // GET PAYMENT DETAILS FROM PI SERVER
     console.log("PI APPROVAL: Payment ID received:", Boolean(paymentId));
     console.log("PI APPROVAL: API key configured:", Boolean(PI_API_KEY));
