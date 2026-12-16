@@ -2433,7 +2433,42 @@ app.patch(
     }
   }
 );
+// =====================================
+// MARKETPLACE PRODUCTS
+// GET ACTIVE PRODUCTS FROM NEON
+// =====================================
 
+app.get("/api/products", async (req, res) => {
+
+  try {
+
+    const result = await pool.query(
+      `SELECT *
+       FROM products
+       WHERE active = TRUE
+       ORDER BY created_at DESC`
+    );
+
+    return res.json({
+      success: true,
+      products: result.rows
+    });
+
+  } catch (error) {
+
+    console.error(
+      "Products error:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: "Failed to load products"
+    });
+
+  }
+
+});
 
 // Agent: Get my sales
 app.get(
@@ -2461,29 +2496,6 @@ app.get(
   }
 );
 
-// =====================================
-// MARKETPLACE PRODUCTS
-// =====================================
-
-// Get marketplace products
-app.get("/api/products", async (req, res) => {
-  try {
-    const result = await pool.query(
-      `SELECT *
-       FROM products
-       ORDER BY created_at DESC`
-    );
-
-    return res.json(result.rows);
-
-  } catch (error) {
-    console.error("Products error:", error.message);
-
-    return res.status(500).json({
-      error: "Failed to load products"
-    });
-  }
-});
 
 
 // Admin: Get products
