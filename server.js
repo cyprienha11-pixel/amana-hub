@@ -222,32 +222,36 @@ async function verifyPiUser(req, res, next) {
 
 // =====================================
 // VERIFY AMANA HUB ADMIN
+// WITH 10-SECOND TIMEOUT
 // =====================================
 
 async function verifyAdmin(req, res) {
+  const controller = new AbortController();
+
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, 10000);
+
   try {
     const authHeader = req.headers.authorization;
 
     if (!authHeader) {
-      res.status(401).json({
+      return res.status(401).json({
         error: "Pi authentication required"
       });
-
-      return false;
     }
 
     const piResponse = await fetch(`${PI_API_BASE}/me`, {
       headers: {
         Authorization: authHeader
-      }
+      },
+      signal: controller.signal
     });
 
     if (!piResponse.ok) {
-      res.status(401).json({
+      return res.status(401).json({
         error: "Invalid Pi authentication"
       });
-
-      return false;
     }
 
     const piUser = await piResponse.json();
@@ -256,23 +260,26 @@ async function verifyAdmin(req, res) {
       !process.env.ADMIN_PI_UID ||
       piUser.uid !== process.env.ADMIN_PI_UID
     ) {
-      res.status(403).json({
+      return res.status(403).json({
         error: "Admin access denied"
       });
-
-      return false;
     }
 
     return true;
 
   } catch (error) {
-    console.error("Admin verification error:", error.message);
+    if (error.name === "AbortError") {
+      console.error("Admin verification timed out.");
+    } else {
+      console.error("Admin verification error:", error.message);
+    }
 
-    res.status(500).json({
+    return res.status(500).json({
       error: "Admin verification failed"
     });
 
-    return false;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
