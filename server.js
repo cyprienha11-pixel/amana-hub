@@ -2637,6 +2637,7 @@ app.post(
 
 // =====================================
 // ADMIN: ADD PRODUCT
+// FIX DUPLICATE ROUTE + REQUIRED PRODUCT ID
 // =====================================
 
 app.post(
@@ -2652,27 +2653,41 @@ app.post(
         description,
         price,
         image
-      } = req.body;
+      } = req.body || {};
 
       if (
-        !name ||
+        typeof name !== "string" ||
+        !name.trim() ||
         !Number.isFinite(Number(price)) ||
         Number(price) <= 0
       ) {
 
         return res.status(400).json({
-          error: "Product name and valid price are required"
+          success: false,
+          error: "Product name and valid price are required."
         });
 
       }
 
+      // GENERATE UNIQUE PRODUCT ID
+      const productId =
+        "product-" + crypto.randomUUID();
+
       const result = await pool.query(
         `INSERT INTO products
-         (name, description, price, image_url)
-         VALUES ($1, $2, $3, $4)
+         (
+           id,
+           name,
+           description,
+           price,
+           image_url,
+           active
+         )
+         VALUES ($1, $2, $3, $4, $5, TRUE)
          RETURNING *`,
         [
-          name,
+          productId,
+          name.trim(),
           description || "",
           Number(price),
           image || ""
@@ -2680,7 +2695,8 @@ app.post(
       );
 
       return res.status(201).json({
-        message: "Product added successfully",
+        success: true,
+        message: "Product added successfully.",
         product: result.rows[0]
       });
 
@@ -2688,17 +2704,19 @@ app.post(
 
       console.error(
         "Add product error:",
-        error.message
+        error
       );
 
       return res.status(500).json({
-        error: "Failed to add product"
+        success: false,
+        error: "Failed to add product: " + error.message
       });
 
     }
 
   }
 );
+          
 
 // =====================================
 // ADMIN: ADD PRODUCT
