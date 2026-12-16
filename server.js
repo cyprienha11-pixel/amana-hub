@@ -827,7 +827,8 @@ app.get(
 );
 
 // =====================================
-// AGENT: UPLOAD DOCUMENTS TO EXISTING APPROVED APPLICATION
+// AGENT: UPLOAD / REPLACE DOCUMENTS
+// EXISTING APPROVED APPLICATION
 // =====================================
 
 app.post(
@@ -842,7 +843,8 @@ app.post(
   async (req, res) => {
 
     const uploadedPaths = [];
-    const insertedPaths = [];
+    let client = null;
+    let transactionStarted = false;
 
     try {
 
@@ -873,6 +875,9 @@ app.post(
       const application = applicationResult.rows[0];
       const applicationId = application.id;
 
+      const experienceFiles =
+        req.files?.experienceDocuments || [];
+
       const files = [
         {
           type: "id_front",
@@ -886,11 +891,13 @@ app.post(
           type: "profile_photo",
           file: req.files?.profilePhoto?.[0]
         },
-        ...(req.files?.experienceDocuments || []).map(file => ({
+        ...experienceFiles.map(file => ({
           type: "experience_document",
           file
         }))
       ];
+
+      // Required documents
 
       if (
         !files[0].file ||
@@ -903,41 +910,52 @@ app.post(
         });
       }
 
+      // Validate uploaded files
+
       for (const item of files) {
+
         const extension = validateUploadedFile(item.file);
 
         if (!extension) {
           return res.status(400).json({
             success: false,
-            error: "Invalid document file: " + item.file.originalname
+            error: "Invalid document file: " +
+              item.file.originalname
           });
         }
 
         item.extension = extension;
       }
 
-      const documentTypes = [
-        ...new Set(files.map(item => item.type))
+      // Document types to replace
+
+      const replacementTypes = [
+        "id_front",
+        "id_back",
+        "profile_photo"
       ];
 
-      const existingDocuments = await pool.query(
-        `SELECT document_type
+      if (experienceFiles.length > 0) {
+        replacementTypes.push("experience_document");
+      }
+
+      // Get existing documents
+
+      const existingResult = await pool.query(
+        `SELECT storage_path
          FROM agent_application_documents
          WHERE application_id = $1
            AND document_type = ANY($2::text[])`,
-        [applicationId, documentTypes]
+        [applicationId, replacementTypes]
       );
 
-      if (existingDocuments.rows.length > 0) {
-        return res.status(409).json({
-          success: false,
-          error: "Some document types have already been uploaded. Please contact AMANA HUB to replace them."
-        });
-      }
+      const oldPaths = existingResult.rows.map(
+        row => row.storage_path
+      );
+
+      // Upload new documents to private storage
 
       for (const item of files) {
-
-        const file = item.file;
 
         const storagePath =
           applicationId + "/" +
@@ -948,9 +966,9 @@ app.post(
           .from(STORAGE_BUCKET)
           .upload(
             storagePath,
-            file.buffer,
+            item.file.buffer,
             {
-              contentType: file.mimetype,
+              contentType: item.file.mimetype,
               upsert: false
             }
           );
@@ -961,7 +979,19 @@ app.post(
 
         uploadedPaths.push(storagePath);
 
-        await pool.query(
+        item.storagePath = storagePath;
+      }
+
+      // Save new records and replace old records
+
+      client = await pool.connect();
+
+      await client.query("BEGIN");
+      transactionStarted = true;
+
+      for (const item of files) {
+
+        await client.query(
           `INSERT INTO agent_application_documents
           (
             application_id,
@@ -975,19 +1005,52 @@ app.post(
           [
             applicationId,
             item.type,
-            storagePath,
-            file.originalname,
-            file.mimetype,
-            file.size
+            item.storagePath,
+            item.file.originalname,
+            item.file.mimetype,
+            item.file.size
           ]
         );
+      }
 
-        insertedPaths.push(storagePath);
+      // Remove previous database records
+      // only for document types being replaced
+
+      await client.query(
+        `DELETE FROM agent_application_documents
+         WHERE application_id = $1
+           AND document_type = ANY($2::text[])
+           AND storage_path = ANY($3::text[])`,
+        [
+          applicationId,
+          replacementTypes,
+          oldPaths
+        ]
+      );
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+
+      // Remove old files from private storage
+      // after successful database replacement
+
+      if (oldPaths.length > 0) {
+
+        const removeResult = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .remove(oldPaths);
+
+        if (removeResult.error) {
+          console.error(
+            "Old document storage cleanup error:",
+            removeResult.error.message
+          );
+        }
       }
 
       return res.json({
         success: true,
-        message: "Documents uploaded successfully.",
+        message: "Documents uploaded and replaced successfully.",
         applicationId: applicationId,
         status: "APPROVED"
       });
@@ -996,29 +1059,42 @@ app.post(
 
       console.error(
         "Existing agent document upload error:",
-        error.message
+        error
       );
 
-      if (insertedPaths.length > 0) {
-        await pool.query(
-          `DELETE FROM agent_application_documents
-           WHERE storage_path = ANY($1::text[])`,
-          [insertedPaths]
-        ).catch(console.error);
+      if (transactionStarted && client) {
+        await client.query("ROLLBACK").catch(console.error);
       }
 
+      // Remove newly uploaded files if operation failed
+
       if (uploadedPaths.length > 0) {
-        await supabase.storage
+
+        const cleanupResult = await supabase.storage
           .from(STORAGE_BUCKET)
-          .remove(uploadedPaths)
-          .catch(console.error);
+          .remove(uploadedPaths);
+
+        if (cleanupResult.error) {
+          console.error(
+            "New document cleanup error:",
+            cleanupResult.error.message
+          );
+        }
       }
 
       return res.status(500).json({
         success: false,
         error: "Failed to upload agent documents."
       });
+
+    } finally {
+
+      if (client) {
+        client.release();
+      }
+
     }
+
   }
 );
 
