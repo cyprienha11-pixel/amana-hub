@@ -54,10 +54,17 @@ const upload = multer({
 });
 
 // =====================================
-// HEALTH CHECK
+// AMANA HUB FRONTEND
+// SERVE INDEX.HTML
 // =====================================
-
 app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "index.html"));
+});
+
+// =====================================
+// BACKEND HEALTH CHECK
+// =====================================
+app.get("/api/health", (req, res) => {
   res.json({
     app: "AMANA HUB",
     status: "Backend is running",
