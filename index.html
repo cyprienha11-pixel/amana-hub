@@ -1644,10 +1644,10 @@ async function loginWithPi() {
       message.textContent = "Pi SDK loaded successfully.";
     }
 
-    Pi.init({
-      version: "2.0",
-      sandbox: true
-    });
+    await Pi.init({
+  version: "2.0",
+  sandbox: true
+});
 
     const auth = await Pi.authenticate(
       ["username", "payments"],
