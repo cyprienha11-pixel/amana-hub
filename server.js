@@ -2053,161 +2053,264 @@ app.post("/api/payments/cancel", verifyPiUser, async (req, res) => {
     }
   }
 });
+
 // =====================================
 // PI PAYMENT COMPLETION
 // VERIFY BLOCKCHAIN TRANSACTION
+// AUTHENTICATED CUSTOMER ONLY
 // =====================================
 
-app.post("/api/payments/complete", async (req, res) => {
-  let client;
-  let transactionStarted = false;
+app.post(
+  "/api/payments/complete",
+  verifyPiUser,
+  async (req, res) => {
+    let client;
+    let transactionStarted = false;
 
-  try {
-    const {
-      paymentId,
-      txid
-    } = req.body || {};
+    try {
+      const { paymentId, txid } = req.body || {};
 
-    // PAYMENT COMPLETION DIAGNOSTICS
-    console.log("PAYMENT COMPLETION START:", {
-      hasPaymentId: Boolean(paymentId),
-      hasTxid: Boolean(txid),
-      apiKeyConfigured: Boolean(PI_API_KEY),
-      time: new Date().toISOString()
-    });
-
-    if (
-      !paymentId ||
-      typeof paymentId !== "string" ||
-      !txid ||
-      typeof txid !== "string" ||
-      !PI_API_KEY
-    ) {
-      console.error("PAYMENT COMPLETION VALIDATION FAILED:", {
-        hasPaymentId: Boolean(paymentId),
-        hasTxid: Boolean(txid),
-        apiKeyConfigured: Boolean(PI_API_KEY)
-      });
-
-      return res.status(400).json({
-        success: false,
-        error: "Valid payment ID, transaction ID and Pi API configuration are required."
-      });
-    }
-
-
-    // GET VERIFIED PAYMENT FROM PI SERVER
-    const paymentResponse = await fetch(
-      `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
-      {
-        headers: {
-          Authorization: `Key ${PI_API_KEY}`
-        }
+      // VALIDATE REQUEST
+      if (
+        !paymentId ||
+        typeof paymentId !== "string" ||
+        !txid ||
+        typeof txid !== "string" ||
+        !PI_API_KEY
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Valid payment ID, transaction ID and Pi API configuration are required."
+        });
       }
-    );
 
-    const piPayment = await paymentResponse.json().catch(() => ({}));
+      // GET PAYMENT DETAILS FROM PI SERVER
+      const paymentResponse = await fetch(
+        `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
+        {
+          headers: {
+            Authorization: `Key ${PI_API_KEY}`
+          },
+          signal: AbortSignal.timeout(15000)
+        }
+      );
 
-    if (!paymentResponse.ok) {
-      return res.status(502).json({
-        success: false,
-        error: "Could not verify payment with Pi Server."
-      });
-    }
+      const piPayment = await paymentResponse.json().catch(() => ({}));
 
-    // VERIFY PAYMENT DETAILS
-    if (
-      piPayment.identifier !== paymentId ||
-      !piPayment.user_uid ||
-      !piPayment.metadata ||
-      !piPayment.metadata.orderId
-    ) {
-      return res.status(403).json({
-        success: false,
-        error: "Invalid Pi payment information."
-      });
-    }
+      if (!paymentResponse.ok) {
+        return res.status(502).json({
+          success: false,
+          error: "Could not verify payment with Pi Server."
+        });
+      }
 
-    if (
-      piPayment.status?.cancelled ||
-      piPayment.status?.user_cancelled
-    ) {
-      return res.status(400).json({
-        success: false,
-        error: "Payment was cancelled."
-      });
-    }
+      // VERIFY PAYMENT IDENTITY AND AUTHENTICATED USER
+      if (
+        piPayment.identifier !== paymentId ||
+        !piPayment.user_uid ||
+        piPayment.user_uid !== req.piUser.uid ||
+        !piPayment.metadata?.orderId
+      ) {
+        return res.status(403).json({
+          success: false,
+          error: "Payment identity or authenticated user is invalid."
+        });
+      }
 
-    const orderId = String(piPayment.metadata.orderId);
+      // REJECT CANCELLED PAYMENTS
+      if (
+        piPayment.status?.cancelled ||
+        piPayment.status?.user_cancelled
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Payment was cancelled."
+        });
+      }
 
-    const paymentAmount = Number(piPayment.amount);
+      const orderId = String(piPayment.metadata.orderId);
+      const paymentAmount = Number(piPayment.amount);
 
-    // VERIFY BLOCKCHAIN TRANSACTION
-    if (
-      !piPayment.status?.developer_approved ||
-      !piPayment.status?.transaction_verified ||
-      !piPayment.transaction?.verified ||
-      piPayment.transaction?.txid !== txid
-    ) {
-      return res.status(409).json({
-        success: false,
-        error: "Pi blockchain transaction is not verified yet."
-      });
-    }
+      if (
+        !Number.isFinite(paymentAmount) ||
+        paymentAmount <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid Pi payment amount."
+        });
+      }
 
-    // LOCK CUSTOMER ORDER
-    client = await pool.connect();
+      // VERIFY BLOCKCHAIN TRANSACTION
+      if (
+        !piPayment.status?.developer_approved ||
+        !piPayment.status?.transaction_verified ||
+        !piPayment.transaction?.verified ||
+        piPayment.transaction?.txid !== txid
+      ) {
+        return res.status(409).json({
+          success: false,
+          error: "Pi blockchain transaction is not verified yet."
+        });
+      }
 
-    await client.query("BEGIN");
-    transactionStarted = true;
+      // LOCK CUSTOMER ORDER
+      client = await pool.connect();
 
-    const orderResult = await client.query(
-      `SELECT *
-       FROM customer_orders
-       WHERE id = $1
-       AND pi_user_id = $2
-       FOR UPDATE`,
-      [orderId, piPayment.user_uid]
-    );
+      await client.query("BEGIN");
+      transactionStarted = true;
 
-    if (orderResult.rows.length === 0) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+      const orderResult = await client.query(
+        `SELECT *
+         FROM customer_orders
+         WHERE id = $1
+         AND pi_user_id = $2
+         FOR UPDATE`,
+        [orderId, req.piUser.uid]
+      );
 
-      return res.status(404).json({
-        success: false,
-        error: "Customer order not found."
-      });
-    }
+      if (orderResult.rows.length === 0) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
 
-    const order = orderResult.rows[0];
+        return res.status(404).json({
+          success: false,
+          error: "Customer order not found."
+        });
+      }
 
-    // VERIFY PAYMENT BELONGS TO THIS ORDER
-    if (
-      order.payment_id !== paymentId ||
-      Math.round(paymentAmount * 10000000) !==
-      Math.round(Number(order.pi_amount) * 10000000)
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+      const order = orderResult.rows[0];
 
-      return res.status(403).json({
-        success: false,
-        error: "Payment does not match this customer order."
-      });
-    }
+      // VERIFY PAYMENT BELONGS TO THIS ORDER
+      if (
+        order.payment_id !== paymentId ||
+        Math.round(paymentAmount * 10000000) !==
+        Math.round(Number(order.pi_amount) * 10000000)
+      ) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
 
-    // ALLOW SAFE RETRIES
-    if (order.status === "PAID") {
+        return res.status(403).json({
+          success: false,
+          error: "Payment does not match this customer order."
+        });
+      }
 
-      if (order.txid !== txid) {
+      // ALLOW SAFE RETRIES
+      if (order.status === "PAID") {
+
+        if (order.txid !== txid) {
+          await client.query("ROLLBACK");
+          transactionStarted = false;
+
+          return res.status(409).json({
+            success: false,
+            error: "Order has already been paid with another transaction."
+          });
+        }
+
+        await client.query("COMMIT");
+        transactionStarted = false;
+
+        return res.json({
+          success: true,
+          message: "Order is already paid.",
+          orderId: orderId,
+          payment_status: "COMPLETED"
+        });
+      }
+
+      // VERIFY ORDER PAYMENT STATUS
+      if (
+        order.status !== "PENDING" ||
+        !["APPROVED", "APPROVAL_PENDING"].includes(
+          order.payment_status
+        )
+      ) {
         await client.query("ROLLBACK");
         transactionStarted = false;
 
         return res.status(409).json({
           success: false,
-          error: "Order has already been paid with another transaction."
+          error: "Order is not ready for payment completion."
         });
+      }
+
+      // COMPLETE PAYMENT THROUGH PI SERVER
+      let completionData = piPayment;
+
+      if (!piPayment.status?.developer_completed) {
+
+        const completionResponse = await fetch(
+          `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/complete`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Key ${PI_API_KEY}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              txid: txid
+            }),
+            signal: AbortSignal.timeout(15000)
+          }
+        );
+
+        completionData = await completionResponse.json().catch(() => ({}));
+
+        if (!completionResponse.ok) {
+          console.error(
+            "Pi completion error:",
+            completionData
+          );
+
+          await client.query("ROLLBACK");
+          transactionStarted = false;
+
+          return res.status(502).json({
+            success: false,
+            error: "Pi Server could not complete the payment."
+          });
+        }
+      }
+
+      // CONFIRM PI SERVER COMPLETION
+      if (
+        !completionData.status?.developer_completed ||
+        !completionData.status?.transaction_verified ||
+        !completionData.transaction?.verified ||
+        completionData.transaction?.txid !== txid
+      ) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+
+        return res.status(409).json({
+          success: false,
+          error: "Pi Server has not confirmed payment completion."
+        });
+      }
+
+      // MARK ORDER AS PAID ONLY AFTER PI CONFIRMATION
+      const updateResult = await client.query(
+        `UPDATE customer_orders
+         SET status = 'PAID',
+             payment_status = 'COMPLETED',
+             txid = $1,
+             payment_updated_at = NOW()
+         WHERE id = $2
+         AND pi_user_id = $3
+         AND payment_id = $4
+         RETURNING *`,
+        [
+          txid,
+          orderId,
+          req.piUser.uid,
+          paymentId
+        ]
+      );
+
+      if (updateResult.rows.length === 0) {
+        throw new Error("Order payment update failed.");
       }
 
       await client.query("COMMIT");
@@ -2215,135 +2318,37 @@ app.post("/api/payments/complete", async (req, res) => {
 
       return res.json({
         success: true,
-        message: "Order is already paid.",
+        message: "Pi payment completed successfully.",
         orderId: orderId,
-        payment_status: "COMPLETED"
+        payment_status: "COMPLETED",
+        order_status: "PAID"
       });
-    }
 
-    if (
-      order.status !== "PENDING" ||
-      !["APPROVED", "APPROVAL_PENDING"].includes(
-        order.payment_status
-      )
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
+    } catch (error) {
 
-      return res.status(409).json({
-        success: false,
-        error: "Order is not ready for payment completion."
-      });
-    }
+      if (client && transactionStarted) {
+        await client.query("ROLLBACK").catch(() => {});
+      }
 
-    // COMPLETE PAYMENT THROUGH PI SERVER
-    let completionData = piPayment;
-
-    if (!piPayment.status?.developer_completed) {
-
-      const completionResponse = await fetch(
-        `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/complete`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Key ${PI_API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            txid: txid
-          })
-        }
+      console.error(
+        "Payment completion error:",
+        error.message
       );
 
-      completionData = await completionResponse.json().catch(() => ({}));
-
-      if (!completionResponse.ok) {
-        console.error(
-          "Pi completion error:",
-          completionData
-        );
-
-        await client.query("ROLLBACK");
-        transactionStarted = false;
-
-        return res.status(502).json({
-          success: false,
-          error: "Pi Server could not complete the payment."
-        });
-      }
-    }
-
-    // CONFIRM PI SERVER COMPLETION
-    if (
-      !completionData.status?.developer_completed ||
-      !completionData.status?.transaction_verified ||
-      !completionData.transaction?.verified ||
-      completionData.transaction?.txid !== txid
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
-
-      return res.status(409).json({
+      return res.status(500).json({
         success: false,
-        error: "Pi Server has not confirmed payment completion."
+        error: "Payment completion failed."
       });
-    }
 
-    // MARK ORDER AS PAID ONLY AFTER PI CONFIRMATION
-    const updateResult = await client.query(
-      `UPDATE customer_orders
-       SET status = 'PAID',
-           payment_status = 'COMPLETED',
-           txid = $1,
-           payment_updated_at = NOW()
-       WHERE id = $2
-       AND pi_user_id = $3
-       AND payment_id = $4
-       RETURNING *`,
-      [
-        txid,
-        orderId,
-        piPayment.user_uid,
-        paymentId
-      ]
-    );
+    } finally {
 
-    if (updateResult.rows.length === 0) {
-      throw new Error("Order payment update failed.");
-    }
+      if (client) {
+        client.release();
+      }
 
-    await client.query("COMMIT");
-    transactionStarted = false;
-
-    return res.json({
-      success: true,
-      message: "Pi payment completed successfully.",
-      orderId: orderId,
-      payment_status: "COMPLETED",
-      order_status: "PAID"
-    });
-
-  } catch (error) {
-    if (client && transactionStarted) {
-      await client.query("ROLLBACK").catch(() => {});
-    }
-
-    console.error(
-      "Payment completion error:",
-      error.message
-    );
-
-    return res.status(500).json({
-      success: false,
-      error: "Payment completion failed."
-    });
-
-  } finally {
-    if (client) {
-      client.release();
     }
   }
-});
+);
 
 // =====================================
 // AGENT SALES
