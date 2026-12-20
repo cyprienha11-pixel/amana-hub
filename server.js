@@ -244,9 +244,10 @@ async function verifyAdmin(req, res) {
     const authHeader = req.headers.authorization;
 
     if (!authHeader) {
-      return res.status(401).json({
+      res.status(401).json({
         error: "Pi authentication required"
       });
+      return false;
     }
 
     const piResponse = await fetch(`${PI_API_BASE}/me`, {
@@ -257,9 +258,10 @@ async function verifyAdmin(req, res) {
     });
 
     if (!piResponse.ok) {
-      return res.status(401).json({
+      res.status(401).json({
         error: "Invalid Pi authentication"
       });
+      return false;
     }
 
     const piUser = await piResponse.json();
@@ -268,9 +270,10 @@ async function verifyAdmin(req, res) {
       !process.env.ADMIN_PI_UID ||
       piUser.uid !== process.env.ADMIN_PI_UID
     ) {
-      return res.status(403).json({
+      res.status(403).json({
         error: "Admin access denied"
       });
+      return false;
     }
 
     return true;
@@ -282,9 +285,13 @@ async function verifyAdmin(req, res) {
       console.error("Admin verification error:", error.message);
     }
 
-    return res.status(500).json({
-      error: "Admin verification failed"
-    });
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: "Admin verification failed"
+      });
+    }
+
+    return false;
 
   } finally {
     clearTimeout(timeout);
