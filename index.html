@@ -5096,10 +5096,10 @@ document.addEventListener("DOMContentLoaded", async function() {
       throw new Error("Pi SDK was not loaded.");
     }
 
-    piInitializationPromise = Pi.init({
-      version: "2.0",
-      sandbox: true
-    });
+    piInitializationPromise =Pi.init({
+  version: "2.0",
+  sandbox: false
+});
 
     await piInitializationPromise;
 
