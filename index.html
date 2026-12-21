@@ -1028,7 +1028,8 @@ const BACKEND_URL = "https://amana-hub.onrender.com";
 let currentUser = null;
 let currentAccessToken = null;
 let currentProduct = null;
-
+// PI SDK INITIALIZATION
+let piInitializationPromise = null;
 let cart = JSON.parse(localStorage.getItem("amanaCart") || "[]");
 
 let testOrders = JSON.parse(
@@ -1617,7 +1618,7 @@ function showView(viewId) {
 }    
 
 // =====================================
-// PI NETWORK LOGIN - DIAGNOSTIC VERSION
+// PI NETWORK LOGIN
 // =====================================
 
 async function loginWithPi() {
@@ -1626,34 +1627,26 @@ async function loginWithPi() {
 
   try {
 
-    console.log("STEP 1: LOGIN BUTTON CLICKED");
-
     if (message) {
-      message.textContent = "Step 1: Checking Pi SDK...";
+      message.textContent = "Checking Pi SDK...";
     }
 
     if (typeof Pi === "undefined") {
-      throw new Error(
-        "Pi SDK not found. Open AMANA HUB inside Pi Browser."
-      );
+      throw new Error("Pi SDK not found. Open AMANA HUB in Pi Browser.");
     }
 
-    console.log("STEP 2: PI SDK FOUND");
-
-    if (message) {
-      message.textContent = "Step 2: Pi SDK found. Initializing...";
+    if (!piInitializationPromise) {
+      throw new Error("Pi SDK is still initializing. Please wait and try again.");
     }
 
-    await Pi.init({
-      version: "2.0",
-      sandbox: true
-    });
+    if (message) {
+      message.textContent = "Connecting to Pi Network...";
+    }
 
-    console.log("STEP 3: PI INITIALIZATION SUCCESSFUL");
+    await piInitializationPromise;
 
     if (message) {
-      message.textContent =
-        "Step 3: Pi initialized. Waiting for authentication...";
+      message.textContent = "Waiting for Pi authentication...";
     }
 
     const auth = await Pi.authenticate(
@@ -1663,63 +1656,15 @@ async function loginWithPi() {
 
         console.log("Incomplete payment found:", payment);
 
-        try {
-
-          const paymentId = payment.identifier;
-          const txid = payment.transaction?.txid;
-
-          if (!paymentId || !txid) {
-            throw new Error(
-              "Payment ID or transaction ID is missing."
-            );
-          }
-
-          const response = await fetch(
-            `${BACKEND_URL}/api/payments/complete`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                paymentId,
-                txid
-              })
-            }
-          );
-
-          const result = await response.json();
-
-          if (!response.ok || !result.success) {
-            throw new Error(
-              result.error || "Could not complete previous Pi payment."
-            );
-          }
-
-          alert(
-            "Your previous Pi payment has been completed successfully."
-          );
-
-        } catch (error) {
-
-          console.error("Incomplete Payment Error:", error);
-
-          alert(
-            "A previous Pi payment needs attention: " +
-            error.message
-          );
-
-        }
+        alert(
+          "An incomplete Pi payment was found. Please contact support."
+        );
 
       }
     );
 
-    console.log("STEP 4: PI AUTHENTICATION SUCCESSFUL", auth);
-
     if (!auth || !auth.accessToken || !auth.user) {
-      throw new Error(
-        "Pi authentication returned incomplete user information."
-      );
+      throw new Error("Pi authentication returned incomplete information.");
     }
 
     currentAccessToken = auth.accessToken;
@@ -1729,12 +1674,10 @@ async function loginWithPi() {
       message.textContent = "Login successful!";
     }
 
-    const welcome =
-      document.getElementById("welcomeMessage");
+    const welcome = document.getElementById("welcomeMessage");
 
     if (welcome) {
-      welcome.textContent =
-        "Welcome, @" + currentUser.username;
+      welcome.textContent = "Welcome, @" + currentUser.username;
     }
 
     showView("homeView");
@@ -1745,8 +1688,7 @@ async function loginWithPi() {
 
     if (message) {
       message.textContent =
-        "Pi Login Error: " +
-        (error.message || "Unknown error");
+        "Pi Login Error: " + (error.message || "Unknown error");
     }
 
     alert(
@@ -5135,11 +5077,12 @@ async function loadProductsFromNeon() {
   }
 
 }
+
 // =====================================
-// INITIALIZE AMANA HUB
+// INITIALIZE AMANA HUB AND PI SDK
 // =====================================
 
-document.addEventListener("DOMContentLoaded", function() {
+document.addEventListener("DOMContentLoaded", async function() {
 
   saveData();
 
@@ -5147,9 +5090,32 @@ document.addEventListener("DOMContentLoaded", function() {
 
   loadProductsFromNeon();
 
+  try {
+
+    if (typeof Pi === "undefined") {
+      throw new Error("Pi SDK was not loaded.");
+    }
+
+    piInitializationPromise = Pi.init({
+      version: "2.0",
+      sandbox: true
+    });
+
+    await piInitializationPromise;
+
+    console.log("Pi SDK initialized successfully.");
+
+  } catch (error) {
+
+    console.error("Pi SDK initialization error:", error);
+
+    piInitializationPromise = null;
+
+  }
+
   console.log("AMANA HUB initialized.");
 
-});
+});  
 
 </script>
 
