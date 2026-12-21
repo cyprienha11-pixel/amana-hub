@@ -5083,39 +5083,26 @@ async function loadProductsFromNeon() {
 // =====================================
 
 document.addEventListener("DOMContentLoaded", async function() {
-
   saveData();
-
   renderCart();
-
   loadProductsFromNeon();
 
   try {
-
-    if (typeof Pi === "undefined") {
-      throw new Error("Pi SDK was not loaded.");
-    }
-
-    piInitializationPromise =Pi.init({
-  version: "2.0",
-  sandbox: false
-});
+    piInitializationPromise = Pi.init({
+      version: "2.0",
+      sandbox: true
+    });
 
     await piInitializationPromise;
 
     console.log("Pi SDK initialized successfully.");
 
   } catch (error) {
-
-    console.error("Pi SDK initialization error:", error);
-
-    piInitializationPromise = null;
-
+    console.error("Pi SDK initialization failed:", error);
   }
 
   console.log("AMANA HUB initialized.");
-
-});  
+});
 
 </script>
 
