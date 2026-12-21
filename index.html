@@ -1617,37 +1617,44 @@ function showView(viewId) {
 }    
 
 // =====================================
-// PI NETWORK LOGIN
+// PI NETWORK LOGIN - DIAGNOSTIC VERSION
 // =====================================
 
 async function loginWithPi() {
 
-  console.log("LOGIN BUTTON CLICKED");
-
   const message = document.getElementById("loginMessage");
-
-  if (message) {
-    message.textContent = "Opening Pi authentication...";
-  }
 
   try {
 
-    if (typeof Pi === "undefined") {
-
-      throw new Error(
-        "Pi SDK is not loaded. Please open AMANA HUB in Pi Browser."
-      );
-
-    }
+    console.log("STEP 1: LOGIN BUTTON CLICKED");
 
     if (message) {
-      message.textContent = "Pi SDK loaded successfully.";
+      message.textContent = "Step 1: Checking Pi SDK...";
+    }
+
+    if (typeof Pi === "undefined") {
+      throw new Error(
+        "Pi SDK not found. Open AMANA HUB inside Pi Browser."
+      );
+    }
+
+    console.log("STEP 2: PI SDK FOUND");
+
+    if (message) {
+      message.textContent = "Step 2: Pi SDK found. Initializing...";
     }
 
     await Pi.init({
-  version: "2.0",
-  sandbox: true
-});
+      version: "2.0",
+      sandbox: true
+    });
+
+    console.log("STEP 3: PI INITIALIZATION SUCCESSFUL");
+
+    if (message) {
+      message.textContent =
+        "Step 3: Pi initialized. Waiting for authentication...";
+    }
 
     const auth = await Pi.authenticate(
       ["username", "payments"],
@@ -1662,11 +1669,9 @@ async function loginWithPi() {
           const txid = payment.transaction?.txid;
 
           if (!paymentId || !txid) {
-
             throw new Error(
               "Payment ID or transaction ID is missing."
             );
-
           }
 
           const response = await fetch(
@@ -1677,8 +1682,8 @@ async function loginWithPi() {
                 "Content-Type": "application/json"
               },
               body: JSON.stringify({
-                paymentId: paymentId,
-                txid: txid
+                paymentId,
+                txid
               })
             }
           );
@@ -1686,18 +1691,10 @@ async function loginWithPi() {
           const result = await response.json();
 
           if (!response.ok || !result.success) {
-
             throw new Error(
-              result.error ||
-              "Could not complete previous Pi payment."
+              result.error || "Could not complete previous Pi payment."
             );
-
           }
-
-          console.log(
-            "Previous Pi payment completed:",
-            result
-          );
 
           alert(
             "Your previous Pi payment has been completed successfully."
@@ -1705,10 +1702,7 @@ async function loginWithPi() {
 
         } catch (error) {
 
-          console.error(
-            "Incomplete Payment Error:",
-            error
-          );
+          console.error("Incomplete Payment Error:", error);
 
           alert(
             "A previous Pi payment needs attention: " +
@@ -1720,43 +1714,50 @@ async function loginWithPi() {
       }
     );
 
+    console.log("STEP 4: PI AUTHENTICATION SUCCESSFUL", auth);
+
+    if (!auth || !auth.accessToken || !auth.user) {
+      throw new Error(
+        "Pi authentication returned incomplete user information."
+      );
+    }
+
     currentAccessToken = auth.accessToken;
     currentUser = auth.user;
 
     if (message) {
-      message.textContent = "Login successful.";
+      message.textContent = "Login successful!";
     }
 
-    const welcome = document.getElementById("welcomeMessage");
+    const welcome =
+      document.getElementById("welcomeMessage");
 
     if (welcome) {
-
       welcome.textContent =
         "Welcome, @" + currentUser.username;
-
     }
 
     showView("homeView");
 
   } catch (error) {
 
-    console.error("Pi Login Error:", error);
+    console.error("PI LOGIN ERROR:", error);
 
     if (message) {
-
       message.textContent =
-        error.message || "Login failed. Please try again.";
-
+        "Pi Login Error: " +
+        (error.message || "Unknown error");
     }
 
     alert(
-      error.message || "Pi Network login failed."
+      "Pi Network Login Error: " +
+      (error.message || "Please try again.")
     );
 
   }
 
 }
- 
+  
 // =====================================
 // PRODUCT DETAILS
 // =====================================
