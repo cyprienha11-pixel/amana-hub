@@ -62,6 +62,30 @@ app.get("/", (req, res) => {
 });
 
 // =====================================
+// PI NETWORK DOMAIN VALIDATION
+// =====================================
+
+app.get("/validation-key.txt", (req, res) => {
+  res.type("text/plain");
+
+  res.sendFile(
+    path.join(__dirname, "validation-key.txt"),
+    (error) => {
+      if (error) {
+        console.error(
+          "Pi domain validation file error:",
+          error.message
+        );
+
+        if (!res.headersSent) {
+          res.status(404).send("Validation file not found.");
+        }
+      }
+    }
+  );
+});
+
+// =====================================
 // BACKEND HEALTH CHECK
 // =====================================
 app.get("/api/health", (req, res) => {
