@@ -1456,6 +1456,383 @@ async function getFreshPiPriceSnapshot() {
     cached: false
   };
 }
+
+// =====================================
+// PI INCOMPLETE PAYMENT RECOVERY
+// SECURE SERVER-SIDE COMPLETION
+// =====================================
+
+app.post("/api/payments/incomplete", async (req, res) => {
+
+  let client;
+  let transactionStarted = false;
+
+  try {
+
+    const { paymentId } = req.body || {};
+
+    if (
+      !paymentId ||
+      typeof paymentId !== "string" ||
+      !PI_API_KEY
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Valid payment ID and Pi API configuration are required."
+      });
+    }
+
+    // =====================================
+    // STEP 1: VERIFY PAYMENT WITH PI SERVER
+    // =====================================
+
+    const paymentResponse = await fetch(
+      `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
+      {
+        headers: {
+          Authorization: `Key ${PI_API_KEY}`
+        },
+        signal: AbortSignal.timeout(15000)
+      }
+    );
+
+    const piPayment = await paymentResponse.json().catch(() => ({}));
+
+    if (!paymentResponse.ok) {
+      return res.status(502).json({
+        success: false,
+        error: "Could not retrieve payment from Pi Server."
+      });
+    }
+
+    // =====================================
+    // STEP 2: VERIFY PAYMENT IDENTITY
+    // =====================================
+
+    if (
+      piPayment.identifier !== paymentId ||
+      !piPayment.user_uid ||
+      !piPayment.metadata?.orderId
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Pi payment identity is invalid."
+      });
+    }
+
+    if (
+      piPayment.status?.cancelled ||
+      piPayment.status?.user_cancelled
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Cancelled payments cannot be completed."
+      });
+    }
+
+    const orderId = String(piPayment.metadata.orderId);
+    const paymentAmount = Number(piPayment.amount);
+
+    if (
+      !Number.isFinite(paymentAmount) ||
+      paymentAmount <= 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid Pi payment amount."
+      });
+    }
+
+    // =====================================
+    // STEP 3: VERIFY LINKED CUSTOMER ORDER
+    // =====================================
+
+    const orderResult = await pool.query(
+      `SELECT *
+       FROM customer_orders
+       WHERE id = $1
+       AND pi_user_id = $2
+       AND payment_id = $3`,
+      [
+        orderId,
+        piPayment.user_uid,
+        paymentId
+      ]
+    );
+
+    if (orderResult.rows.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: "Matching customer order was not found."
+      });
+    }
+
+    const order = orderResult.rows[0];
+
+    const expectedAmount = Number(order.pi_amount);
+
+    if (
+      !Number.isFinite(expectedAmount) ||
+      Math.round(paymentAmount * 10000000) !==
+      Math.round(expectedAmount * 10000000)
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: "Pi payment amount does not match the order."
+      });
+    }
+
+    // =====================================
+    // STEP 4: PREVENT INVALID ORDER UPDATES
+    // =====================================
+
+    if (
+      order.payment_status === "CANCELLED" ||
+      order.status === "CANCELLED" ||
+      order.status === "REJECTED"
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "This order is not eligible for payment recovery."
+      });
+    }
+
+    if (order.status === "PAID") {
+
+      if (
+        order.payment_status === "COMPLETED" &&
+        order.txid === piPayment.transaction?.txid
+      ) {
+        return res.json({
+          success: true,
+          message: "Payment is already completed.",
+          orderId: orderId,
+          payment_status: "COMPLETED"
+        });
+      }
+
+      return res.status(409).json({
+        success: false,
+        error: "Order is already paid or has a conflicting transaction."
+      });
+    }
+
+    if (
+      order.status !== "PENDING" ||
+      ![
+        "APPROVED",
+        "APPROVAL_PENDING"
+      ].includes(order.payment_status)
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Order is not eligible for payment recovery."
+      });
+    }
+
+    // =====================================
+    // STEP 5: VERIFY BLOCKCHAIN TRANSACTION
+    // =====================================
+
+    const txid = piPayment.transaction?.txid;
+
+    if (
+      !piPayment.status?.transaction_verified ||
+      piPayment.transaction?.verified !== true ||
+      typeof txid !== "string" ||
+      !txid
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Blockchain transaction is not verified yet."
+      });
+    }
+
+    // =====================================
+    // STEP 6: COMPLETE PAYMENT ON PI SERVER
+    // =====================================
+
+    let completionData = piPayment;
+
+    if (!piPayment.status?.developer_completed) {
+
+      const completionResponse = await fetch(
+        `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/complete`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Key ${PI_API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            txid: txid
+          }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      completionData = await completionResponse.json().catch(() => ({}));
+
+      if (!completionResponse.ok) {
+
+        console.error("Incomplete payment recovery error:", {
+          httpStatus: completionResponse.status,
+          error: completionData.error || completionData.message || null
+        });
+
+        return res.status(502).json({
+          success: false,
+          error: "Pi Server could not complete the payment."
+        });
+      }
+    }
+
+    // =====================================
+    // STEP 7: VERIFY FINAL PI CONFIRMATION
+    // =====================================
+
+    if (
+      completionData.status?.developer_completed !== true ||
+      completionData.status?.transaction_verified !== true ||
+      completionData.transaction?.verified !== true ||
+      completionData.transaction?.txid !== txid
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Pi Server has not confirmed payment completion."
+      });
+    }
+
+    // =====================================
+    // STEP 8: UPDATE CUSTOMER ORDER SAFELY
+    // =====================================
+
+    client = await pool.connect();
+
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    const lockedOrder = await client.query(
+      `SELECT *
+       FROM customer_orders
+       WHERE id = $1
+       AND pi_user_id = $2
+       AND payment_id = $3
+       FOR UPDATE`,
+      [
+        orderId,
+        piPayment.user_uid,
+        paymentId
+      ]
+    );
+
+    if (lockedOrder.rows.length === 0) {
+
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        error: "Customer order could not be verified."
+      });
+    }
+
+    const currentOrder = lockedOrder.rows[0];
+
+    if (
+      currentOrder.status === "PAID" &&
+      currentOrder.payment_status === "COMPLETED" &&
+      currentOrder.txid === txid
+    ) {
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+
+      return res.json({
+        success: true,
+        message: "Payment is already completed.",
+        orderId: orderId,
+        payment_status: "COMPLETED"
+      });
+    }
+
+    if (
+      currentOrder.status !== "PENDING" ||
+      ![
+        "APPROVED",
+        "APPROVAL_PENDING"
+      ].includes(currentOrder.payment_status)
+    ) {
+
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.status(409).json({
+        success: false,
+        error: "Order status changed and cannot be recovered."
+      });
+    }
+
+    // MARK PAID ONLY AFTER PI CONFIRMATION
+    const updateResult = await client.query(
+      `UPDATE customer_orders
+       SET status = 'PAID',
+           payment_status = 'COMPLETED',
+           txid = $1,
+           payment_updated_at = NOW()
+       WHERE id = $2
+       AND pi_user_id = $3
+       AND payment_id = $4
+       RETURNING id`,
+      [
+        txid,
+        orderId,
+        piPayment.user_uid,
+        paymentId
+      ]
+    );
+
+    if (updateResult.rows.length === 0) {
+      throw new Error("Customer order update failed.");
+    }
+
+    await client.query("COMMIT");
+    transactionStarted = false;
+
+    return res.json({
+      success: true,
+      message: "Incomplete Pi payment recovered successfully.",
+      orderId: orderId,
+      payment_status: "COMPLETED",
+      order_status: "PAID"
+    });
+
+  } catch (error) {
+
+    if (client && transactionStarted) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
+
+    console.error(
+      "Incomplete payment recovery error:",
+      error.message
+    );
+
+    return res.status(500).json({
+      success: false,
+      error: "Incomplete payment recovery failed."
+    });
+
+  } finally {
+
+    if (client) {
+      client.release();
+    }
+
+  }
+
+});
+
 // =====================================
 // PI PAYMENT DIAGNOSTICS
 // READ-ONLY VERIFICATION
