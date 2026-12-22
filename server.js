@@ -1794,28 +1794,66 @@ const alreadyApproved =
       });
     }
 
-    // APPROVE PAYMENT THROUGH PI SERVER
-    const approvalResponse = await fetch(
-      `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/approve`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${PI_API_KEY}`,
-          "Content-Type": "application/json"
-        }
-      }
-    );
+   // =====================================
+// APPROVE PAYMENT THROUGH PI SERVER
+// VERIFY APPROVAL RESPONSE
+// =====================================
 
-    const approvalData = await approvalResponse.json().catch(() => ({}));
+const approvalResponse = await fetch(
+  `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/approve`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Key ${PI_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    signal: AbortSignal.timeout(15000)
+  }
+);
 
-    if (!approvalResponse.ok) {
-      console.error("Pi approval error:", approvalData);
+const approvalData = await approvalResponse.json().catch(() => ({}));
 
-      return res.status(502).json({
-        success: false,
-        error: "Pi Server could not approve the payment."
-      });
-    }
+// CHECK PI SERVER RESPONSE
+if (!approvalResponse.ok) {
+  console.error("Pi approval error:", {
+    httpStatus: approvalResponse.status,
+    error: approvalData.error || approvalData.message || null
+  });
+
+  return res.status(502).json({
+    success: false,
+    error: "Pi Server could not approve the payment."
+  });
+}
+
+// VERIFY PI SERVER CONFIRMED APPROVAL
+if (approvalData.status?.developer_approved !== true) {
+  console.error("Pi approval not confirmed:", {
+    hasStatus: Boolean(approvalData.status),
+    developerApproved:
+      approvalData.status?.developer_approved ?? null
+  });
+
+  return res.status(409).json({
+    success: false,
+    error: "Pi Server has not confirmed payment approval yet."
+  });
+}
+
+// SAVE APPROVED STATUS ONLY AFTER PI CONFIRMATION
+await pool.query(
+  `UPDATE customer_orders
+   SET payment_status = 'APPROVED',
+       payment_updated_at = NOW()
+   WHERE id = $1
+   AND payment_id = $2`,
+  [orderId, paymentId]
+);
+
+return res.json({
+  success: true,
+  message: "Payment approved successfully."
+}); 
 
     // UPDATE PAYMENT STATUS
     await pool.query(
