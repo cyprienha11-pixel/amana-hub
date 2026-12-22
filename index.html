@@ -2459,16 +2459,15 @@ async function loadMyOrders() {
 
     renderMyOrders(orders);
 
-    // TEMPORARY PI PAYMENT DIAGNOSTICS BUTTON
+    // PI PAYMENT DIAGNOSTICS BUTTON
     container.insertAdjacentHTML("beforeend", `
       <button
         type="button"
-        onclick="diagnoseCyprienPayment()"
+        onclick="diagnoseLatestApprovedPayment()"
         style="background:#6c2bd9;color:white;padding:12px;border:0;border-radius:8px;margin:12px 0;"
       >
-       🔍 Check Cyprien Payment
-  </button>
-  
+        🔍 Check Latest Approved Payment
+      </button>
 
       <pre id="paymentDiagnosticResult"
            style="white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
@@ -2488,12 +2487,13 @@ async function loadMyOrders() {
 
 }
 
+
 // =====================================
-// CHECK CYPRIEN PAYMENT
+// CHECK LATEST APPROVED PAYMENT
 // READ-ONLY VERIFICATION
 // =====================================
 
-async function diagnoseCyprienPayment() {
+async function diagnoseLatestApprovedPayment() {
 
   const output = document.getElementById(
     "paymentDiagnosticResult"
@@ -2504,9 +2504,6 @@ async function diagnoseCyprienPayment() {
     return;
   }
 
-  output.textContent =
-    "Checking Cyprien payment with Pi Server...";
-
   try {
 
     if (!currentAccessToken || !currentUser) {
@@ -2514,6 +2511,43 @@ async function diagnoseCyprienPayment() {
         "Please login with Pi Network first."
       );
     }
+
+    const orders = window.myCustomerOrders || [];
+
+    // Find the latest order awaiting payment completion
+    const approvedOrders = orders.filter(order => {
+
+      const paymentStatus =
+        order.paymentStatus || order.payment_status;
+
+      return String(paymentStatus).toUpperCase() === "APPROVED";
+
+    });
+
+    if (approvedOrders.length === 0) {
+      throw new Error(
+        "No approved payments found."
+      );
+    }
+
+    // The API returns newest orders first
+    const order = approvedOrders[0];
+
+    const orderId =
+      order.orderId ||
+      order.order_id ||
+      order.id;
+
+    if (!orderId) {
+      throw new Error(
+        "Order ID could not be identified."
+      );
+    }
+
+    output.textContent =
+      "Checking payment for:\n" +
+      orderId +
+      "\n\nContacting Pi Server...";
 
     const result = await apiRequest(
       "/api/payments/diagnose",
@@ -2523,7 +2557,7 @@ async function diagnoseCyprienPayment() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          orderId: "ORDER-1796445606307-2ac213d4"
+          orderId: orderId
         })
       }
     );
@@ -2542,7 +2576,7 @@ async function diagnoseCyprienPayment() {
   } catch (error) {
 
     console.error(
-      "Cyprien payment diagnostic error:",
+      "Payment diagnostic error:",
       error
     );
 
