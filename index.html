@@ -1619,6 +1619,7 @@ function showView(viewId) {
 
 // =====================================
 // PI NETWORK LOGIN
+// RECOVER INCOMPLETE PAYMENTS
 // =====================================
 
 async function loginWithPi() {
@@ -1654,11 +1655,73 @@ async function loginWithPi() {
 
       async function(payment) {
 
-        console.log("Incomplete payment found:", payment);
+        console.log("Incomplete Pi payment found:", payment);
 
-        alert(
-          "An incomplete Pi payment was found. Please contact support."
-        );
+        try {
+
+          if (!payment || !payment.identifier) {
+            throw new Error("Incomplete payment ID is missing.");
+          }
+
+          if (message) {
+            message.textContent = "Checking incomplete Pi payment...";
+          }
+
+          const recoveryResponse = await fetch(
+            `${BACKEND_URL}/api/payments/incomplete`,
+            {
+              method: "POST",
+
+              headers: {
+                "Content-Type": "application/json"
+              },
+
+              body: JSON.stringify({
+                paymentId: payment.identifier
+              })
+            }
+          );
+
+          const recoveryData = await recoveryResponse.json().catch(() => ({}));
+
+          console.log("Pi payment recovery response:", recoveryData);
+
+          if (
+            recoveryResponse.ok &&
+            recoveryData.success === true &&
+            recoveryData.payment_status === "COMPLETED"
+          ) {
+
+            alert(
+              "Your incomplete Pi payment has been successfully recovered."
+            );
+
+          } else {
+
+            console.warn(
+              "Pi payment recovery was not confirmed:",
+              recoveryData
+            );
+
+            alert(
+              recoveryData.error ||
+              "The incomplete payment could not be confirmed. No order was marked as paid."
+            );
+
+          }
+
+        } catch (recoveryError) {
+
+          console.error(
+            "PI PAYMENT RECOVERY ERROR:",
+            recoveryError
+          );
+
+          alert(
+            "Payment recovery could not be completed. Please try again later."
+          );
+
+        }
 
       }
     );
