@@ -1470,6 +1470,13 @@ app.post("/api/payments/incomplete", async (req, res) => {
   try {
 
     const { paymentId } = req.body || {};
+    // =====================================
+// INCOMPLETE PAYMENT DIAGNOSTICS
+// =====================================
+
+console.log("PI RECOVERY: Endpoint called");
+console.log("PI RECOVERY: Payment ID received:", Boolean(paymentId));
+console.log("PI RECOVERY: Pi API key configured:", Boolean(PI_API_KEY));
 
     if (
       !paymentId ||
