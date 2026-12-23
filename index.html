@@ -3105,47 +3105,70 @@ async function payExistingOrder() {
 
         },
 
-        // =====================================
-        // SERVER COMPLETION
-        // =====================================
 
-        onReadyForServerCompletion: async function(paymentId, txid) {
+   // =====================================
+// SERVER COMPLETION
+// =====================================
 
-          const completion = await apiRequest(
-            "/api/payments/complete",
-            {
-              method: "POST",
-              body: JSON.stringify({
-                paymentId: paymentId,
-                txid: txid
-              })
-            }
-          );
+onReadyForServerCompletion: async function(paymentId, txid) {
 
-          if (
-            !completion.success ||
-            completion.payment_status !== "COMPLETED"
-          ) {
-            throw new Error(
-              "Pi payment completion failed."
-            );
-          }
+  console.log("PI COMPLETION CALLBACK FIRED:", {
+    hasPaymentId: Boolean(paymentId),
+    hasTxid: Boolean(txid)
+  });
 
-          order.payment_id = paymentId;
-          order.txid = txid;
-          order.payment_status = "COMPLETED";
-          order.status = "PAID";
+  if (!paymentId || !txid) {
+    console.error("PI COMPLETION: Missing payment ID or TXID.");
 
-          payExistingOrder.inProgress = false;
+    payExistingOrder.inProgress = false;
 
-          openOrderDetails(order);
+    alert(
+      "Pi did not provide a transaction ID. Your order has NOT been marked as paid."
+    );
 
-          alert(
-            "Payment completed successfully! Your order is now PAID."
-          );
+    return;
+  }
 
-        },
+  const completion = await apiRequest(
+    "/api/payments/complete",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        paymentId: paymentId,
+        txid: txid
+      })
+    }
+  );
 
+  console.log("PI COMPLETION SERVER RESPONSE:", {
+    success: completion.success,
+    payment_status: completion.payment_status
+  });
+
+  if (
+    !completion.success ||
+    completion.payment_status !== "COMPLETED"
+  ) {
+    throw new Error(
+      "Pi payment completion failed."
+    );
+  }
+
+  order.payment_id = paymentId;
+  order.txid = txid;
+  order.payment_status = "COMPLETED";
+  order.status = "PAID";
+
+  payExistingOrder.inProgress = false;
+
+  openOrderDetails(order);
+
+  alert(
+    "Payment completed successfully! Your order is now PAID."
+  );
+
+},     
+        
         // =====================================
         // PAYMENT CANCELLED
         // =====================================
