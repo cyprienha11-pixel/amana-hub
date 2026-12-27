@@ -2239,21 +2239,6 @@ return res.json({
   message: "Payment approved successfully."
 }); 
 
-    // UPDATE PAYMENT STATUS
-    await pool.query(
-      `UPDATE customer_orders
-       SET payment_status = 'APPROVED',
-           payment_updated_at = NOW()
-       WHERE id = $1
-       AND payment_id = $2`,
-      [orderId, paymentId]
-    );
-
-    return res.json({
-      success: true,
-      message: "Payment approved successfully."
-    });
-
   } catch (error) {
     if (client && transactionStarted) {
       await client.query("ROLLBACK").catch(() => {});
