@@ -57,6 +57,7 @@ const upload = multer({
 // AMANA HUB FRONTEND
 // SERVE INDEX.HTML
 // =====================================
+
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));
 });
@@ -88,6 +89,7 @@ app.get("/validation-key.txt", (req, res) => {
 // =====================================
 // BACKEND HEALTH CHECK
 // =====================================
+
 app.get("/api/health", (req, res) => {
   res.json({
     app: "AMANA HUB",
@@ -875,6 +877,7 @@ app.get(
 // =====================================
 // AGENT: UPLOAD / REPLACE DOCUMENTS
 // EXISTING APPROVED APPLICATION
+// SELECTED DOCUMENTS ONLY
 // =====================================
 
 app.post(
@@ -894,12 +897,16 @@ app.post(
 
     try {
 
+      // CHECK DOCUMENT CONSENT
+
       if (req.body.documentConsent !== "true") {
         return res.status(400).json({
           success: false,
           error: "Document consent is required."
         });
       }
+
+      // FIND APPROVED APPLICATION
 
       const applicationResult = await pool.query(
         `SELECT id, status
@@ -918,94 +925,155 @@ app.post(
         });
       }
 
-      const application = applicationResult.rows[0];
-      const applicationId = application.id;
+      const applicationId =
+        applicationResult.rows[0].id;
+
+      // GET SELECTED FILES
 
       const experienceFiles =
         req.files?.experienceDocuments || [];
 
-      const files = [
-        {
+      const files = [];
+
+      if (req.files?.idFront?.[0]) {
+        files.push({
           type: "id_front",
-          file: req.files?.idFront?.[0]
-        },
-        {
-          type: "id_back",
-          file: req.files?.idBack?.[0]
-        },
-        {
-          type: "profile_photo",
-          file: req.files?.profilePhoto?.[0]
-        },
-        ...experienceFiles.map(file => ({
-          type: "experience_document",
-          file
-        }))
-      ];
-
-      // Required documents
-
-      if (
-        !files[0].file ||
-        !files[1].file ||
-        !files[2].file
-      ) {
-        return res.status(400).json({
-          success: false,
-          error: "National ID front, back and profile photo are required."
+          file: req.files.idFront[0]
         });
       }
 
-      // Validate uploaded files
+      if (req.files?.idBack?.[0]) {
+        files.push({
+          type: "id_back",
+          file: req.files.idBack[0]
+        });
+      }
+
+      if (req.files?.profilePhoto?.[0]) {
+        files.push({
+          type: "profile_photo",
+          file: req.files.profilePhoto[0]
+        });
+      }
+
+      experienceFiles.forEach(file => {
+        files.push({
+          type: "experience_document",
+          file
+        });
+      });
+
+      // REQUIRE AT LEAST ONE DOCUMENT
+
+      if (files.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Please select at least one document to upload."
+        });
+      }
+
+      // MAXIMUM 3 EXPERIENCE DOCUMENTS IN TOTAL
+
+      if (experienceFiles.length > 0) {
+
+        const existingExperienceResult =
+          await pool.query(
+            `SELECT COUNT(*)::int AS total
+             FROM agent_application_documents
+             WHERE application_id = $1
+               AND document_type = 'experience_document'`,
+            [applicationId]
+          );
+
+        const existingExperienceCount =
+          existingExperienceResult.rows[0].total;
+
+        if (
+          existingExperienceCount +
+          experienceFiles.length > 3
+        ) {
+          return res.status(400).json({
+            success: false,
+            error:
+              "A maximum of 3 experience documents is allowed in total. You already have " +
+              existingExperienceCount +
+              "."
+          });
+        }
+      }
+
+      // VALIDATE SELECTED FILES
 
       for (const item of files) {
 
-        const extension = validateUploadedFile(item.file);
+        const extension =
+          validateUploadedFile(item.file);
 
         if (!extension) {
           return res.status(400).json({
             success: false,
-            error: "Invalid document file: " +
+            error:
+              "Invalid document file: " +
               item.file.originalname
+          });
+        }
+
+        if (item.file.size > 10 * 1024 * 1024) {
+          return res.status(400).json({
+            success: false,
+            error:
+              item.file.originalname +
+              " is larger than 10 MB."
           });
         }
 
         item.extension = extension;
       }
 
-      // Document types to replace
+      // ONLY REPLACE SELECTED CORE DOCUMENT TYPES
+      // EXPERIENCE DOCUMENTS ARE APPENDED
 
       const replacementTypes = [
-        "id_front",
-        "id_back",
-        "profile_photo"
+        ...new Set(
+          files
+            .filter(item =>
+              item.type !== "experience_document"
+            )
+            .map(item => item.type)
+        )
       ];
 
-      if (experienceFiles.length > 0) {
-        replacementTypes.push("experience_document");
+      // GET OLD FILES ONLY FOR SELECTED CORE TYPES
+
+      let oldPaths = [];
+
+      if (replacementTypes.length > 0) {
+
+        const existingResult = await pool.query(
+          `SELECT storage_path
+           FROM agent_application_documents
+           WHERE application_id = $1
+             AND document_type = ANY($2::text[])`,
+          [
+            applicationId,
+            replacementTypes
+          ]
+        );
+
+        oldPaths = existingResult.rows.map(
+          row => row.storage_path
+        );
       }
 
-      // Get existing documents
-
-      const existingResult = await pool.query(
-        `SELECT storage_path
-         FROM agent_application_documents
-         WHERE application_id = $1
-           AND document_type = ANY($2::text[])`,
-        [applicationId, replacementTypes]
-      );
-
-      const oldPaths = existingResult.rows.map(
-        row => row.storage_path
-      );
-
-      // Upload new documents to private storage
+      // UPLOAD NEW FILES TO PRIVATE STORAGE
 
       for (const item of files) {
 
         const storagePath =
-          applicationId + "/" +
-          crypto.randomUUID() + "." +
+          applicationId +
+          "/" +
+          crypto.randomUUID() +
+          "." +
           item.extension;
 
         const uploadResult = await supabase.storage
@@ -1028,12 +1096,14 @@ app.post(
         item.storagePath = storagePath;
       }
 
-      // Save new records and replace old records
+      // SAVE NEW RECORDS AND REPLACE SELECTED DOCUMENTS
 
       client = await pool.connect();
 
       await client.query("BEGIN");
       transactionStarted = true;
+
+      // INSERT NEW DOCUMENT RECORDS
 
       for (const item of files) {
 
@@ -1059,26 +1129,29 @@ app.post(
         );
       }
 
-      // Remove previous database records
-      // only for document types being replaced
+      // DELETE OLD RECORDS ONLY FOR SELECTED CORE TYPES
 
-      await client.query(
-        `DELETE FROM agent_application_documents
-         WHERE application_id = $1
-           AND document_type = ANY($2::text[])
-           AND storage_path = ANY($3::text[])`,
-        [
-          applicationId,
-          replacementTypes,
-          oldPaths
-        ]
-      );
+      if (oldPaths.length > 0) {
+
+        await client.query(
+          `DELETE FROM agent_application_documents
+           WHERE application_id = $1
+             AND document_type = ANY($2::text[])
+             AND storage_path = ANY($3::text[])`,
+          [
+            applicationId,
+            replacementTypes,
+            oldPaths
+          ]
+        );
+      }
+
+      // COMMIT DATABASE TRANSACTION
 
       await client.query("COMMIT");
       transactionStarted = false;
 
-      // Remove old files from private storage
-      // after successful database replacement
+      // REMOVE OLD FILES AFTER SUCCESSFUL COMMIT
 
       if (oldPaths.length > 0) {
 
@@ -1096,7 +1169,8 @@ app.post(
 
       return res.json({
         success: true,
-        message: "Documents uploaded and replaced successfully.",
+        message:
+          "Selected documents uploaded successfully.",
         applicationId: applicationId,
         status: "APPROVED"
       });
@@ -1112,7 +1186,7 @@ app.post(
         await client.query("ROLLBACK").catch(console.error);
       }
 
-      // Remove newly uploaded files if operation failed
+      // REMOVE NEW FILES IF OPERATION FAILED
 
       if (uploadedPaths.length > 0) {
 
@@ -1470,13 +1544,14 @@ app.post("/api/payments/incomplete", async (req, res) => {
   try {
 
     const { paymentId } = req.body || {};
-    // =====================================
-// INCOMPLETE PAYMENT DIAGNOSTICS
-// =====================================
 
-console.log("PI RECOVERY: Endpoint called");
-console.log("PI RECOVERY: Payment ID received:", Boolean(paymentId));
-console.log("PI RECOVERY: Pi API key configured:", Boolean(PI_API_KEY));
+    // =====================================
+    // INCOMPLETE PAYMENT DIAGNOSTICS
+    // =====================================
+
+    console.log("PI RECOVERY: Endpoint called");
+    console.log("PI RECOVERY: Payment ID received:", Boolean(paymentId));
+    console.log("PI RECOVERY: Pi API key configured:", Boolean(PI_API_KEY));
 
     if (
       !paymentId ||
@@ -1781,6 +1856,7 @@ console.log("PI RECOVERY: Pi API key configured:", Boolean(PI_API_KEY));
     }
 
     // MARK PAID ONLY AFTER PI CONFIRMATION
+
     const updateResult = await client.query(
       `UPDATE customer_orders
        SET status = 'PAID',
@@ -2083,75 +2159,73 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // =====================================
-// PREVENT PAYMENT REUSE
-// ALLOW SAFE RETRY AFTER VERIFIED CANCELLATION
-// =====================================
+    // PREVENT PAYMENT REUSE
+    // ALLOW SAFE RETRY AFTER VERIFIED CANCELLATION
 
-const previousPaymentCancelled =
-  order.payment_status === "CANCELLED";
+    const previousPaymentCancelled =
+      order.payment_status === "CANCELLED";
 
-// PREVENT REUSE OF THE SAME CANCELLED PAYMENT
-if (
-  previousPaymentCancelled &&
-  order.payment_id === paymentId
-) {
-  await client.query("ROLLBACK");
-  transactionStarted = false;
+    // PREVENT REUSE OF THE SAME CANCELLED PAYMENT
+    if (
+      previousPaymentCancelled &&
+      order.payment_id === paymentId
+    ) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
 
-  return res.status(409).json({
-    success: false,
-    error: "A cancelled payment cannot be reused. Start a new Pi payment."
-  });
-}
+      return res.status(409).json({
+        success: false,
+        error: "A cancelled payment cannot be reused. Start a new Pi payment."
+      });
+    }
 
-// PREVENT ANOTHER PAYMENT WHILE ONE IS ACTIVE
-if (
-  order.payment_id &&
-  order.payment_id !== paymentId &&
-  !previousPaymentCancelled
-) {
-  await client.query("ROLLBACK");
-  transactionStarted = false;
+    // PREVENT ANOTHER PAYMENT WHILE ONE IS ACTIVE
+    if (
+      order.payment_id &&
+      order.payment_id !== paymentId &&
+      !previousPaymentCancelled
+    ) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
 
-  return res.status(409).json({
-    success: false,
-    error: "Another payment is already linked to this order."
-  });
-}
+      return res.status(409).json({
+        success: false,
+        error: "Another payment is already linked to this order."
+      });
+    }
 
-// PREVENT PAYMENT AFTER ORDER IS PAID
-if (order.status === "PAID") {
-  await client.query("ROLLBACK");
-  transactionStarted = false;
+    // PREVENT PAYMENT AFTER ORDER IS PAID
+    if (order.status === "PAID") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
 
-  return res.json({
-    success: true,
-    message: "Order is already paid."
-  });
-}
+      return res.json({
+        success: true,
+        message: "Order is already paid."
+      });
+    }
 
-// VERIFY ORDER PAYMENT STATUS
-if (
-  ![
-    "UNPAID",
-    "APPROVAL_PENDING",
-    "APPROVED",
-    "CANCELLED"
-  ].includes(order.payment_status) ||
-  order.status !== "PENDING"
-) {
-  await client.query("ROLLBACK");
-  transactionStarted = false;
+    // VERIFY ORDER PAYMENT STATUS
+    if (
+      ![
+        "UNPAID",
+        "APPROVAL_PENDING",
+        "APPROVED",
+        "CANCELLED"
+      ].includes(order.payment_status) ||
+      order.status !== "PENDING"
+    ) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
 
-  return res.status(409).json({
-    success: false,
-    error: "Order is not available for payment."
-  });
-}
+      return res.status(409).json({
+        success: false,
+        error: "Order is not available for payment."
+      });
+    }
 
-const alreadyApproved =
-  piPayment.status?.developer_approved === true;
+    const alreadyApproved =
+      piPayment.status?.developer_approved === true;
 
     // SAVE PAYMENT ID BEFORE APPROVAL
     await client.query(
@@ -2178,66 +2252,64 @@ const alreadyApproved =
       });
     }
 
-   // =====================================
-// APPROVE PAYMENT THROUGH PI SERVER
-// VERIFY APPROVAL RESPONSE
-// =====================================
+    // APPROVE PAYMENT THROUGH PI SERVER
+    // VERIFY APPROVAL RESPONSE
 
-const approvalResponse = await fetch(
-  `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/approve`,
-  {
-    method: "POST",
-    headers: {
-      Authorization: `Key ${PI_API_KEY}`,
-      "Content-Type": "application/json"
-    },
-    signal: AbortSignal.timeout(15000)
-  }
-);
+    const approvalResponse = await fetch(
+      `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/approve`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Key ${PI_API_KEY}`,
+          "Content-Type": "application/json"
+        },
+        signal: AbortSignal.timeout(15000)
+      }
+    );
 
-const approvalData = await approvalResponse.json().catch(() => ({}));
+    const approvalData = await approvalResponse.json().catch(() => ({}));
 
-// CHECK PI SERVER RESPONSE
-if (!approvalResponse.ok) {
-  console.error("Pi approval error:", {
-    httpStatus: approvalResponse.status,
-    error: approvalData.error || approvalData.message || null
-  });
+    // CHECK PI SERVER RESPONSE
+    if (!approvalResponse.ok) {
+      console.error("Pi approval error:", {
+        httpStatus: approvalResponse.status,
+        error: approvalData.error || approvalData.message || null
+      });
 
-  return res.status(502).json({
-    success: false,
-    error: "Pi Server could not approve the payment."
-  });
-}
+      return res.status(502).json({
+        success: false,
+        error: "Pi Server could not approve the payment."
+      });
+    }
 
-// VERIFY PI SERVER CONFIRMED APPROVAL
-if (approvalData.status?.developer_approved !== true) {
-  console.error("Pi approval not confirmed:", {
-    hasStatus: Boolean(approvalData.status),
-    developerApproved:
-      approvalData.status?.developer_approved ?? null
-  });
+    // VERIFY PI SERVER CONFIRMED APPROVAL
+    if (approvalData.status?.developer_approved !== true) {
+      console.error("Pi approval not confirmed:", {
+        hasStatus: Boolean(approvalData.status),
+        developerApproved:
+          approvalData.status?.developer_approved ?? null
+      });
 
-  return res.status(409).json({
-    success: false,
-    error: "Pi Server has not confirmed payment approval yet."
-  });
-}
+      return res.status(409).json({
+        success: false,
+        error: "Pi Server has not confirmed payment approval yet."
+      });
+    }
 
-// SAVE APPROVED STATUS ONLY AFTER PI CONFIRMATION
-await pool.query(
-  `UPDATE customer_orders
-   SET payment_status = 'APPROVED',
-       payment_updated_at = NOW()
-   WHERE id = $1
-   AND payment_id = $2`,
-  [orderId, paymentId]
-);
+    // SAVE APPROVED STATUS ONLY AFTER PI CONFIRMATION
+    await pool.query(
+      `UPDATE customer_orders
+       SET payment_status = 'APPROVED',
+           payment_updated_at = NOW()
+       WHERE id = $1
+       AND payment_id = $2`,
+      [orderId, paymentId]
+    );
 
-return res.json({
-  success: true,
-  message: "Payment approved successfully."
-}); 
+    return res.json({
+      success: true,
+      message: "Payment approved successfully."
+    });
 
   } catch (error) {
     if (client && transactionStarted) {
@@ -2260,66 +2332,6 @@ return res.json({
     }
   }
 });
-
-// =====================================
-// CHECK CYPRIEN PAYMENT
-// READ-ONLY VERIFICATION
-// =====================================
-
-async function diagnoseCyprienPayment() {
-
-  const output = document.getElementById(
-    "paymentDiagnosticResult"
-  );
-
-  if (!output) return;
-
-  output.textContent =
-    "Checking Cyprien payment with Pi Server...";
-
-  try {
-
-    if (!currentAccessToken || !currentUser) {
-      throw new Error("Please login with Pi Network first.");
-    }
-
-    const result = await apiRequest(
-      "/api/payments/diagnose",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          orderId: "ORDER-1796445606307-2ac213d4"
-        })
-      }
-    );
-
-    output.textContent = JSON.stringify(
-      result,
-      null,
-      2
-    );
-
-    if (result.success && result.readOnly) {
-      output.textContent +=
-        "\n\n✅ READ-ONLY DIAGNOSTICS COMPLETED.";
-    }
-
-  } catch (error) {
-
-    console.error(
-      "Cyprien payment diagnostic error:",
-      error
-    );
-
-    output.textContent =
-      "DIAGNOSTIC ERROR: " + error.message;
-
-  }
-
-}
 
 // =====================================
 // PI PAYMENT CANCELLATION
@@ -2967,6 +2979,7 @@ app.patch(
     }
   }
 );
+
 // =====================================
 // MARKETPLACE PRODUCTS
 // GET ACTIVE PRODUCTS FROM NEON
@@ -3029,8 +3042,6 @@ app.get(
     }
   }
 );
-
-
 
 // Admin: Get products
 app.get(
@@ -3510,6 +3521,7 @@ app.post("/api/orders", verifyPiUser, async (req, res) => {
     }
   }
 });
+
 // =====================================
 // CUSTOMER: GET MY ORDERS
 // PI AUTHENTICATION REQUIRED
@@ -3804,7 +3816,7 @@ app.patch(
       });
     }
   }
-);  
+);
 
 // =====================================
 // GLOBAL ERROR HANDLER
@@ -3821,7 +3833,6 @@ app.use((error, req, res, next) => {
     error: "Internal server error"
   });
 });
-
 
 // =====================================
 // START SERVER
