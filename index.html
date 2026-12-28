@@ -3749,8 +3749,10 @@ async function renderBusinessApplications() {
   }
 
 }
+
 // =====================================
 // VIEW AGENT APPLICATION DOCUMENTS
+// PROFESSIONAL DOCUMENT VIEWER
 // =====================================
 
 async function viewApplicationDocuments(
@@ -3760,7 +3762,7 @@ async function viewApplicationDocuments(
 ) {
 
   container.style.display = "block";
-  container.innerHTML = "<p>Loading documents...</p>";
+  container.innerHTML = "<p>⏳ Loading documents...</p>";
 
   button.disabled = true;
   button.textContent = "⏳ Loading...";
@@ -3775,16 +3777,6 @@ async function viewApplicationDocuments(
 
     const documents = result.documents || [];
 
-    container.innerHTML = "";
-
-    if (documents.length === 0) {
-
-      container.textContent =
-        "No documents found for this application.";
-
-      return;
-    }
-
     const documentLabels = {
       id_front: "National ID – Front",
       id_back: "National ID – Back",
@@ -3792,61 +3784,250 @@ async function viewApplicationDocuments(
       experience_document: "Experience Document"
     };
 
-    documents.forEach(function(doc) {
+    function createButton(text, color) {
 
-      const item = document.createElement("div");
+      const btn = document.createElement("button");
 
-      item.style.padding = "10px";
-      item.style.marginBottom = "10px";
-      item.style.border = "1px solid #ddd";
-      item.style.borderRadius = "8px";
+      btn.type = "button";
+      btn.textContent = text;
 
-      const title = document.createElement("p");
+      btn.style.padding = "10px 15px";
+      btn.style.margin = "5px";
+      btn.style.border = "none";
+      btn.style.borderRadius = "8px";
+      btn.style.background = color;
+      btn.style.color = "white";
+      btn.style.fontWeight = "bold";
+      btn.style.cursor = "pointer";
 
-      title.textContent =
-        documentLabels[
-          doc.document_type || doc.documentType
-        ] || "Application Document";
+      return btn;
+    }
 
-      title.style.fontWeight = "bold";
+    function renderDocuments() {
 
-      const fileName = document.createElement("p");
+      container.innerHTML = "";
 
-      fileName.textContent =
-  doc.originalName ||
-  doc.original_name ||
-  doc.fileName ||
-  "Uploaded file";
+      const heading = document.createElement("h3");
+      heading.textContent = "📄 Application Documents";
 
-      const link = document.createElement("a");
+      container.appendChild(heading);
 
-      try {
+      if (documents.length === 0) {
 
-        const safeUrl = new URL(doc.signedUrl);
+        container.textContent =
+          "No documents found for this application.";
 
-        if (safeUrl.protocol !== "https:") {
-          throw new Error("Invalid document URL");
-        }
-
-        link.href = safeUrl.href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = "📄 Open Document";
-
-      } catch (error) {
-
-        link.textContent = "Document link unavailable";
-        link.removeAttribute("href");
-
+        return;
       }
 
-      item.appendChild(title);
-      item.appendChild(fileName);
-      item.appendChild(link);
+      documents.forEach(function(doc) {
 
-      container.appendChild(item);
+        const item = document.createElement("div");
 
-    });
+        item.style.padding = "12px";
+        item.style.marginBottom = "12px";
+        item.style.border = "1px solid #ddd";
+        item.style.borderRadius = "10px";
+
+        const title = document.createElement("p");
+
+        title.textContent =
+          documentLabels[
+            doc.document_type || doc.documentType
+          ] || "Application Document";
+
+        title.style.fontWeight = "bold";
+
+        const fileName = document.createElement("p");
+
+        fileName.textContent =
+          doc.originalName ||
+          doc.original_name ||
+          doc.fileName ||
+          "Uploaded file";
+
+        let safeUrl = null;
+
+        try {
+
+          const parsedUrl = new URL(doc.signedUrl);
+
+          if (parsedUrl.protocol === "https:") {
+            safeUrl = parsedUrl.href;
+          }
+
+        } catch (error) {
+
+          console.error("Invalid document URL:", error);
+
+        }
+
+        item.appendChild(title);
+        item.appendChild(fileName);
+
+        if (safeUrl) {
+
+          const openButton = createButton(
+            "📄 Open Document",
+            "#673ab7"
+          );
+
+          openButton.addEventListener("click", function() {
+
+            showDocument(doc, safeUrl, fileName.textContent);
+
+          });
+
+          item.appendChild(openButton);
+
+        } else {
+
+          const unavailable = document.createElement("p");
+
+          unavailable.textContent =
+            "Document link unavailable.";
+
+          item.appendChild(unavailable);
+
+        }
+
+        container.appendChild(item);
+
+      });
+
+    }
+
+    function showDocument(doc, url, name) {
+
+      container.innerHTML = "";
+
+      const viewer = document.createElement("div");
+
+      viewer.style.padding = "12px";
+      viewer.style.background = "#f5f5f5";
+      viewer.style.borderRadius = "12px";
+      viewer.style.textAlign = "center";
+
+      const title = document.createElement("h3");
+
+      title.textContent = name;
+
+      const backButton = createButton(
+        "← Back to Documents",
+        "#444"
+      );
+
+      backButton.addEventListener("click", renderDocuments);
+
+      const closeButton = createButton(
+        "✕ Close Preview",
+        "#b3261e"
+      );
+
+      closeButton.addEventListener("click", renderDocuments);
+
+      const saveButton = createButton(
+        "⬇️ Save Image",
+        "#16834a"
+      );
+
+      const image = document.createElement("img");
+
+      image.src = url;
+      image.alt = name;
+
+      image.style.display = "block";
+      image.style.width = "100%";
+      image.style.maxWidth = "600px";
+      image.style.height = "auto";
+      image.style.margin = "15px auto";
+      image.style.borderRadius = "8px";
+      image.style.background = "white";
+
+      image.onerror = function() {
+
+        image.style.display = "none";
+
+        const errorMessage = document.createElement("p");
+
+        errorMessage.textContent =
+          "Unable to preview this image. Try opening the document.";
+
+        viewer.appendChild(errorMessage);
+
+      };
+
+      saveButton.addEventListener("click", async function() {
+
+        saveButton.disabled = true;
+        saveButton.textContent = "⏳ Saving...";
+
+        try {
+
+          const response = await fetch(url);
+
+          if (!response.ok) {
+            throw new Error("Download failed");
+          }
+
+          const blob = await response.blob();
+
+          const objectUrl = URL.createObjectURL(blob);
+
+          const downloadLink = document.createElement("a");
+
+          downloadLink.href = objectUrl;
+          downloadLink.download = name || "agent-document";
+
+          document.body.appendChild(downloadLink);
+
+          downloadLink.click();
+
+          downloadLink.remove();
+
+          setTimeout(function() {
+            URL.revokeObjectURL(objectUrl);
+          }, 2000);
+
+          saveButton.textContent = "✅ Saved";
+
+        } catch (error) {
+
+          console.error("Image save error:", error);
+
+          saveButton.textContent =
+            "Save unavailable – Open image instead";
+
+          window.open(url, "_blank", "noopener");
+
+        } finally {
+
+          saveButton.disabled = false;
+
+        }
+
+      });
+
+      const controls = document.createElement("div");
+
+      controls.appendChild(backButton);
+      controls.appendChild(saveButton);
+      controls.appendChild(closeButton);
+
+      viewer.appendChild(title);
+      viewer.appendChild(controls);
+      viewer.appendChild(image);
+
+      container.appendChild(viewer);
+
+      container.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
+
+    }
+
+    renderDocuments();
 
   } catch (error) {
 
@@ -3862,8 +4043,7 @@ async function viewApplicationDocuments(
 
   }
 
-}
-
+}  
     
 // =====================================
 // UPDATE APPLICATION STATUS
