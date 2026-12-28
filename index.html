@@ -1367,6 +1367,7 @@ async function openAgentDocumentUpload() {
 
 // =====================================
 // SUBMIT EXISTING AGENT DOCUMENTS
+// UPLOAD ONLY SELECTED DOCUMENTS
 // =====================================
 
 async function submitExistingAgentDocuments() {
@@ -1405,29 +1406,37 @@ async function submitExistingAgentDocuments() {
     "existingAgentDocumentButton"
   );
 
-  if (!idFront || !idBack || !profilePhoto) {
-    alert("Please select all three required documents.");
+  // Check whether at least one document was selected
+
+  const selectedFiles = [
+    idFront,
+    idBack,
+    profilePhoto,
+    ...Array.from(experienceDocuments)
+  ].filter(Boolean);
+
+  if (selectedFiles.length === 0) {
+    alert("Please select at least one document to upload.");
     return;
   }
+
+  // Check consent
 
   if (!consent) {
     alert("Please agree to document storage and review.");
     return;
   }
 
+  // Maximum 3 experience documents
+
   if (experienceDocuments.length > 3) {
     alert("You can upload a maximum of 3 experience documents.");
     return;
   }
 
-  const allFiles = [
-    idFront,
-    idBack,
-    profilePhoto,
-    ...Array.from(experienceDocuments)
-  ];
+  // Validate file sizes
 
-  for (const file of allFiles) {
+  for (const file of selectedFiles) {
 
     if (file.size > 10 * 1024 * 1024) {
       alert(file.name + " is larger than 10 MB.");
@@ -1436,11 +1445,21 @@ async function submitExistingAgentDocuments() {
 
   }
 
+  // Prepare FormData with selected documents only
+
   const formData = new FormData();
 
-  formData.append("idFront", idFront);
-  formData.append("idBack", idBack);
-  formData.append("profilePhoto", profilePhoto);
+  if (idFront) {
+    formData.append("idFront", idFront);
+  }
+
+  if (idBack) {
+    formData.append("idBack", idBack);
+  }
+
+  if (profilePhoto) {
+    formData.append("profilePhoto", profilePhoto);
+  }
 
   Array.from(experienceDocuments).forEach(function(file) {
     formData.append("experienceDocuments", file);
@@ -1449,7 +1468,7 @@ async function submitExistingAgentDocuments() {
   formData.append("documentConsent", "true");
 
   button.disabled = true;
-  message.textContent = "Uploading documents...";
+  message.textContent = "Uploading selected documents...";
 
   try {
 
@@ -1501,7 +1520,8 @@ async function submitExistingAgentDocuments() {
 
   }
 
-}
+}  
+    
 // =====================================
 // VIEW NAVIGATION
 // =====================================
