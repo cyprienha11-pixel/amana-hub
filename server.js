@@ -54,6 +54,18 @@ const upload = multer({
 });
 
 // =====================================
+// ADVERTISEMENT MEDIA UPLOAD CONFIG
+// =====================================
+
+const advertisementUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 25 * 1024 * 1024,
+    files: 1
+  }
+});
+
+// =====================================
 // AMANA HUB FRONTEND
 // SERVE INDEX.HTML
 // =====================================
