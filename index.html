@@ -4837,7 +4837,166 @@ async function renderAdminAdvertisements() {
 
 }
 
+// =====================================
+// CREATE ADMIN ADVERTISEMENT
+// UPLOAD MEDIA AND SAVE DETAILS
+// =====================================
 
+async function createAdminAdvertisement(event) {
+
+  event.preventDefault();
+
+  const form = document.getElementById(
+    "adminAdvertisementForm"
+  );
+
+  const message = document.getElementById(
+    "advertisementCreateMessage"
+  );
+
+  const button = document.getElementById(
+    "createAdvertisementButton"
+  );
+
+  const title = document.getElementById("adTitle").value.trim();
+  const description = document.getElementById("adDescription").value.trim();
+  const advertiser = document.getElementById("adAdvertiser").value.trim();
+  const clickUrl = document.getElementById("adClickUrl").value.trim();
+  const startAt = document.getElementById("adStartAt").value;
+  const endAt = document.getElementById("adEndAt").value;
+  const displayOrder = Number(
+    document.getElementById("adDisplayOrder").value || 0
+  );
+
+  const mediaInput = document.getElementById("adMedia");
+  const file = mediaInput.files[0];
+
+  if (!title || !file || !startAt || !endAt) {
+    message.textContent = "Please complete all required fields.";
+    return;
+  }
+
+  if (file.size > 25 * 1024 * 1024) {
+    message.textContent = "File must not exceed 25 MB.";
+    return;
+  }
+
+  const allowedTypes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "video/mp4",
+    "video/webm"
+  ];
+
+  if (!allowedTypes.includes(file.type)) {
+    message.textContent = "Unsupported image or video format.";
+    return;
+  }
+
+  if (new Date(endAt) <= new Date(startAt)) {
+    message.textContent = "End date must be after start date.";
+    return;
+  }
+
+  if (
+    !Number.isInteger(displayOrder) ||
+    displayOrder < 0
+  ) {
+    message.textContent = "Invalid display order.";
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "⏳ Uploading media...";
+
+  message.textContent = "Uploading advertisement media...";
+
+  try {
+
+    // STEP 1: UPLOAD MEDIA TO SUPABASE
+
+    const formData = new FormData();
+
+    formData.append("media", file);
+
+    const uploadResult = await apiRequest(
+      "/api/admin/advertisements/upload-media",
+      {
+        method: "POST",
+        body: formData
+      }
+    );
+
+    if (
+      !uploadResult.success ||
+      !uploadResult.mediaUrl ||
+      !uploadResult.mediaType
+    ) {
+      throw new Error("Media upload failed.");
+    }
+
+    message.textContent =
+      "Media uploaded. Saving advertisement...";
+
+    button.textContent = "⏳ Saving advertisement...";
+
+    // STEP 2: SAVE ADVERTISEMENT DETAILS
+
+    const advertisementData = {
+      title: title,
+      description: description,
+      advertiser_name: advertiser,
+      mediaUrl: uploadResult.mediaUrl,
+      mediaType: uploadResult.mediaType,
+      click_url: clickUrl,
+      start_at: new Date(startAt).toISOString(),
+      end_at: new Date(endAt).toISOString(),
+      display_order: displayOrder
+    };
+
+    const result = await apiRequest(
+      "/api/admin/advertisements",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(advertisementData)
+      }
+    );
+
+    if (!result.success) {
+      throw new Error(
+        result.error || "Advertisement creation failed."
+      );
+    }
+
+    message.textContent =
+      "✅ Advertisement created successfully! Status: DRAFT.";
+
+    form.reset();
+
+    await renderAdminAdvertisements();
+
+  } catch (error) {
+
+    console.error(
+      "Create advertisement error:",
+      error
+    );
+
+    message.textContent =
+      "❌ " + error.message;
+
+  } finally {
+
+    button.disabled = false;
+    button.textContent = "📢 Create Advertisement";
+
+  }
+
+}
 
 // =====================================
 // PREVIEW PRODUCT IMAGE
