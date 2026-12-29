@@ -3482,6 +3482,205 @@ app.get(
 
   }
 );
+
+// =====================================
+// ADMIN: CREATE ADVERTISEMENT
+// =====================================
+
+app.post(
+  "/api/admin/advertisements",
+  verifyPiUser,
+  adminOnly,
+  async (req, res) => {
+
+    try {
+
+      const {
+        title,
+        description,
+        advertiser_name,
+        mediaUrl,
+        mediaType,
+        click_url,
+        start_at,
+        end_at,
+        display_order
+      } = req.body || {};
+
+      // VALIDATE REQUIRED FIELDS
+      const titleValue = String(title || "").trim();
+      const mediaUrlValue = String(mediaUrl || "").trim();
+      const mediaTypeValue = String(mediaType || "")
+        .trim()
+        .toUpperCase();
+
+      if (
+        !titleValue ||
+        !mediaUrlValue ||
+        !mediaTypeValue ||
+        !start_at ||
+        !end_at
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Title, media, media type, start date and end date are required."
+        });
+      }
+
+      if (titleValue.length > 200) {
+        return res.status(400).json({
+          success: false,
+          error: "Advertisement title must not exceed 200 characters."
+        });
+      }
+
+      // VALIDATE MEDIA TYPE
+      if (!["IMAGE", "VIDEO"].includes(mediaTypeValue)) {
+        return res.status(400).json({
+          success: false,
+          error: "Media type must be IMAGE or VIDEO."
+        });
+      }
+
+      // VALIDATE SUPABASE MEDIA URL
+      let parsedMediaUrl;
+
+      try {
+        parsedMediaUrl = new URL(mediaUrlValue);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid advertisement media URL."
+        });
+      }
+
+      const expectedStoragePath =
+        "/storage/v1/object/public/" +
+        ADVERTISEMENT_MEDIA_BUCKET +
+        "/";
+
+      if (
+        parsedMediaUrl.protocol !== "https:" ||
+        parsedMediaUrl.origin !==
+          new URL(process.env.SUPABASE_URL).origin ||
+        !parsedMediaUrl.pathname.includes(expectedStoragePath)
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Media must be uploaded to the advertisement storage bucket."
+        });
+      }
+
+      // VALIDATE DATES
+      const startDate = new Date(start_at);
+      const endDate = new Date(end_at);
+
+      if (
+        Number.isNaN(startDate.getTime()) ||
+        Number.isNaN(endDate.getTime()) ||
+        endDate <= startDate
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid advertisement dates. End date must be after start date."
+        });
+      }
+
+      // VALIDATE CLICK URL
+      let clickUrlValue = null;
+
+      if (click_url) {
+        try {
+          const parsedClickUrl = new URL(
+            String(click_url).trim()
+          );
+
+          if (
+            !["https:", "http:"].includes(parsedClickUrl.protocol)
+          ) {
+            throw new Error("Invalid URL protocol");
+          }
+
+          clickUrlValue = parsedClickUrl.toString();
+
+        } catch {
+          return res.status(400).json({
+            success: false,
+            error: "Please provide a valid advertisement click URL."
+          });
+        }
+      }
+
+      // VALIDATE DISPLAY ORDER
+      const displayOrder = Number(display_order || 0);
+
+      if (
+        !Number.isInteger(displayOrder) ||
+        displayOrder < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "Display order must be a non-negative integer."
+        });
+      }
+
+      // SAVE ADVERTISEMENT
+      const result = await pool.query(
+        `INSERT INTO advertisements
+        (
+          title,
+          description,
+          advertiser_name,
+          media_url,
+          media_type,
+          click_url,
+          status,
+          start_at,
+          end_at,
+          display_order,
+          created_by_pi_uid
+        )
+        VALUES
+        ($1, $2, $3, $4, $5, $6, 'DRAFT',
+         $7, $8, $9, $10)
+        RETURNING *`,
+        [
+          titleValue,
+          String(description || "").trim(),
+          String(advertiser_name || "").trim(),
+          mediaUrlValue,
+          mediaTypeValue,
+          clickUrlValue,
+          startDate.toISOString(),
+          endDate.toISOString(),
+          displayOrder,
+          req.piUser.uid
+        ]
+      );
+
+      return res.status(201).json({
+        success: true,
+        message: "Advertisement created successfully. It is saved as DRAFT.",
+        advertisement: result.rows[0]
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Create advertisement error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to create advertisement."
+      });
+
+    }
+
+  }
+);
+
 // =====================================
 // CUSTOMER ORDERS
 // SERVER-SIDE PRICE CALCULATION
