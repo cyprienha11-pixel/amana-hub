@@ -875,28 +875,124 @@ hr{
       Loading sales...
     </div>
   </div>
+<!-- AMANA HUB ADVERTISEMENT MANAGEMENT -->
+<div class="card">
 
-  <!-- AMANA HUB ADVERTISEMENT MANAGEMENT -->
-  <div class="card">
+  <h3>📢 AMANA HUB HOT DEALS & ADVERTISING</h3>
 
-    <h3>📢 AMANA HUB HOT DEALS & ADVERTISING</h3>
+  <p class="small">
+    Create and manage promotional images, videos and advertisements.
+  </p>
+
+  <hr>
+
+  <h3>➕ Create New Advertisement</h3>
+
+  <form
+    id="adminAdvertisementForm"
+    onsubmit="createAdminAdvertisement(event)"
+  >
+
+    <label>Advertisement Title</label>
+
+    <input
+      type="text"
+      id="adTitle"
+      maxlength="200"
+      placeholder="Enter advertisement title"
+      required
+    >
+
+    <label>Description</label>
+
+    <textarea
+      id="adDescription"
+      placeholder="Enter advertisement description"
+    ></textarea>
+
+    <label>Advertiser Name</label>
+
+    <input
+      type="text"
+      id="adAdvertiser"
+      placeholder="Company or advertiser name"
+    >
+
+    <label>Upload Image or Video</label>
+
+    <input
+      type="file"
+      id="adMedia"
+      accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
+      required
+    >
 
     <p class="small">
-      Manage promotional images, videos and advertisements.
+      Allowed: JPEG, PNG, WebP, MP4 and WebM.
+      Maximum size: 25 MB.
     </p>
 
-    <button
-      type="button"
-      onclick="renderAdminAdvertisements()"
+    <label>Advertisement Link (Optional)</label>
+
+    <input
+      type="url"
+      id="adClickUrl"
+      placeholder="https://example.com"
     >
-      🔄 Load Advertisements
+
+    <label>Start Date and Time</label>
+
+    <input
+      type="datetime-local"
+      id="adStartAt"
+      required
+    >
+
+    <label>End Date and Time</label>
+
+    <input
+      type="datetime-local"
+      id="adEndAt"
+      required
+    >
+
+    <label>Display Order</label>
+
+    <input
+      type="number"
+      id="adDisplayOrder"
+      value="0"
+      min="0"
+      step="1"
+    >
+
+    <button
+      type="submit"
+      id="createAdvertisementButton"
+    >
+      📢 Create Advertisement
     </button>
 
-    <div id="adminAdvertisementsList">
-      Click Load Advertisements to view advertisements.
-    </div>
+  </form>
 
+  <div id="advertisementCreateMessage"></div>
+
+  <hr>
+
+  <h3>📋 Existing Advertisements</h3>
+
+  <button
+    type="button"
+    onclick="renderAdminAdvertisements()"
+  >
+    🔄 Load Advertisements
+  </button>
+
+  <div id="adminAdvertisementsList">
+    Click Load Advertisements to view advertisements.
   </div>
+
+</div>
 
   <div class="card">
     <h3>📦 Customer Orders</h3>
