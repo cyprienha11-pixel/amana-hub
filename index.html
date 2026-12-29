@@ -823,7 +823,6 @@ hr{
   </div>
 </section>
 
-
 <!-- BUSINESS DASHBOARD VIEW -->
 <section id="businessDashboardView" class="view">
 
@@ -835,7 +834,7 @@ hr{
     <h2>🏢 Business Dashboard</h2>
 
     <p class="small">
-      Review and manage Agent Applications, Sales and Customer Orders.
+      Review and manage Agent Applications, Sales, Advertisements and Customer Orders.
     </p>
 
     <div class="status warning">TEST MODE</div>
@@ -877,7 +876,29 @@ hr{
     </div>
   </div>
 
-<div class="card">
+  <!-- AMANA HUB ADVERTISEMENT MANAGEMENT -->
+  <div class="card">
+
+    <h3>📢 AMANA HUB HOT DEALS & ADVERTISING</h3>
+
+    <p class="small">
+      Manage promotional images, videos and advertisements.
+    </p>
+
+    <button
+      type="button"
+      onclick="renderAdminAdvertisements()"
+    >
+      🔄 Load Advertisements
+    </button>
+
+    <div id="adminAdvertisementsList">
+      Click Load Advertisements to view advertisements.
+    </div>
+
+  </div>
+
+  <div class="card">
     <h3>📦 Customer Orders</h3>
 
     <label for="businessOrderSearch">
@@ -894,10 +915,10 @@ hr{
     <div id="businessOrders">
       Loading customer orders...
     </div>
-</div>
+  </div>
 
 </section>
-
+  
 <!-- PRODUCT MANAGEMENT VIEW -->
 <section id="productManagementView" class="view">
 
