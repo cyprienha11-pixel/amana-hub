@@ -4663,6 +4663,7 @@ let adminProducts = [];
 
 // =====================================
 // RENDER ADMIN ADVERTISEMENTS
+// WITH APPROVE / PAUSE / REJECT
 // =====================================
 
 async function renderAdminAdvertisements() {
@@ -4742,7 +4743,8 @@ async function renderAdminAdvertisements() {
       // TITLE
       const title = document.createElement("h3");
 
-      title.textContent = ad.title || "Untitled Advertisement";
+      title.textContent =
+        ad.title || "Untitled Advertisement";
 
       div.appendChild(title);
 
@@ -4758,7 +4760,8 @@ async function renderAdminAdvertisements() {
       const advertiser = document.createElement("p");
 
       advertiser.textContent =
-        "Advertiser: " + (ad.advertiser_name || "Not specified");
+        "Advertiser: " +
+        (ad.advertiser_name || "Not specified");
 
       div.appendChild(advertiser);
 
@@ -4801,7 +4804,10 @@ async function renderAdminAdvertisements() {
 
           const url = new URL(ad.click_url);
 
-          if (url.protocol === "https:" || url.protocol === "http:") {
+          if (
+            url.protocol === "https:" ||
+            url.protocol === "http:"
+          ) {
 
             link.href = url.href;
             link.textContent = "View Advertisement";
@@ -4814,11 +4820,61 @@ async function renderAdminAdvertisements() {
 
         } catch (error) {
 
-          console.warn("Invalid advertisement URL:", error);
+          console.warn(
+            "Invalid advertisement URL:",
+            error
+          );
 
         }
 
       }
+
+      // ADMIN STATUS CONTROLS
+      const controls = document.createElement("div");
+
+      controls.style.display = "flex";
+      controls.style.flexWrap = "wrap";
+      controls.style.gap = "8px";
+      controls.style.marginTop = "15px";
+
+      const actions = [
+        {
+          status: "APPROVED",
+          label: "✅ APPROVE"
+        },
+        {
+          status: "PAUSED",
+          label: "⏸️ PAUSE"
+        },
+        {
+          status: "REJECTED",
+          label: "❌ REJECT"
+        }
+      ];
+
+      actions.forEach(function(action) {
+
+        const button = document.createElement("button");
+
+        button.type = "button";
+        button.textContent = action.label;
+
+        button.disabled = ad.status === action.status;
+
+        button.onclick = function() {
+
+          updateAdminAdvertisementStatus(
+            ad.id,
+            action.status
+          );
+
+        };
+
+        controls.appendChild(button);
+
+      });
+
+      div.appendChild(controls);
 
       container.appendChild(div);
 
@@ -4826,7 +4882,10 @@ async function renderAdminAdvertisements() {
 
   } catch (error) {
 
-    console.error("Render advertisements error:", error);
+    console.error(
+      "Render advertisements error:",
+      error
+    );
 
     container.innerHTML =
       "<p>Could not load advertisements: " +
@@ -4836,6 +4895,72 @@ async function renderAdminAdvertisements() {
   }
 
 }
+
+
+// =====================================
+// UPDATE ADVERTISEMENT STATUS
+// ADMIN ONLY
+// =====================================
+
+async function updateAdminAdvertisementStatus(
+  advertisementId,
+  newStatus
+) {
+
+  const confirmed = confirm(
+    "Are you sure you want to change this advertisement status to " +
+    newStatus +
+    "?"
+  );
+
+  if (!confirmed) return;
+
+  try {
+
+    const result = await apiRequest(
+      "/api/admin/advertisements/" +
+      encodeURIComponent(advertisementId) +
+      "/status",
+      {
+        method: "PATCH",
+        body: {
+          status: newStatus
+        }
+      }
+    );
+
+    if (!result || result.success !== true) {
+
+      throw new Error(
+        result?.message ||
+        "Advertisement status update failed."
+      );
+
+    }
+
+    alert(
+      "✅ Advertisement status updated to " +
+      newStatus
+    );
+
+    await renderAdminAdvertisements();
+
+  } catch (error) {
+
+    console.error(
+      "Advertisement status update error:",
+      error
+    );
+
+    alert(
+      "❌ Could not update advertisement status: " +
+      error.message
+    );
+
+  }
+
+}
+
 
 // =====================================
 // CREATE ADMIN ADVERTISEMENT
