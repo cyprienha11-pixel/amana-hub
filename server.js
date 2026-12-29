@@ -3287,6 +3287,162 @@ app.post(
 );
 
 // =====================================
+// ADMIN: UPLOAD ADVERTISEMENT MEDIA
+// IMAGE AND VIDEO
+// =====================================
+
+app.post(
+  "/api/admin/advertisements/upload-media",
+  verifyPiUser,
+  adminOnly,
+  advertisementUpload.single("media"),
+  async (req, res) => {
+
+    try {
+
+      const file = req.file;
+
+      if (!file) {
+        return res.status(400).json({
+          success: false,
+          error: "Please select an image or video."
+        });
+      }
+
+      const buffer = file.buffer;
+
+      let extension;
+      let contentType;
+      let mediaType;
+
+      // JPEG
+      const isJpeg =
+        buffer.length >= 3 &&
+        buffer[0] === 0xFF &&
+        buffer[1] === 0xD8 &&
+        buffer[2] === 0xFF;
+
+      // PNG
+      const isPng =
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4E &&
+        buffer[3] === 0x47 &&
+        buffer[4] === 0x0D &&
+        buffer[5] === 0x0A &&
+        buffer[6] === 0x1A &&
+        buffer[7] === 0x0A;
+
+      // WEBP
+      const isWebp =
+        buffer.length >= 12 &&
+        buffer.toString("ascii", 0, 4) === "RIFF" &&
+        buffer.toString("ascii", 8, 12) === "WEBP";
+
+      // MP4
+      const isMp4 =
+        buffer.length >= 12 &&
+        buffer.toString("ascii", 4, 8) === "ftyp";
+
+      // WEBM
+      const isWebm =
+        buffer.length >= 4 &&
+        buffer[0] === 0x1A &&
+        buffer[1] === 0x45 &&
+        buffer[2] === 0xDF &&
+        buffer[3] === 0xA3;
+
+      if (isJpeg && file.mimetype === "image/jpeg") {
+
+        extension = "jpg";
+        contentType = "image/jpeg";
+        mediaType = "IMAGE";
+
+      } else if (isPng && file.mimetype === "image/png") {
+
+        extension = "png";
+        contentType = "image/png";
+        mediaType = "IMAGE";
+
+      } else if (isWebp && file.mimetype === "image/webp") {
+
+        extension = "webp";
+        contentType = "image/webp";
+        mediaType = "IMAGE";
+
+      } else if (isMp4 && file.mimetype === "video/mp4") {
+
+        extension = "mp4";
+        contentType = "video/mp4";
+        mediaType = "VIDEO";
+
+      } else if (isWebm && file.mimetype === "video/webm") {
+
+        extension = "webm";
+        contentType = "video/webm";
+        mediaType = "VIDEO";
+
+      } else {
+
+        return res.status(400).json({
+          success: false,
+          error: "Only valid JPEG, PNG, WebP, MP4 and WebM files are allowed."
+        });
+
+      }
+
+      const storagePath =
+        "advertisements/" +
+        crypto.randomUUID() +
+        "." +
+        extension;
+
+      const uploadResult = await supabase.storage
+        .from(ADVERTISEMENT_MEDIA_BUCKET)
+        .upload(
+          storagePath,
+          buffer,
+          {
+            contentType: contentType,
+            upsert: false
+          }
+        );
+
+      if (uploadResult.error) {
+        throw new Error(uploadResult.error.message);
+      }
+
+      const publicResult = supabase.storage
+        .from(ADVERTISEMENT_MEDIA_BUCKET)
+        .getPublicUrl(storagePath);
+
+      return res.status(201).json({
+        success: true,
+        message: "Advertisement media uploaded successfully.",
+        mediaUrl: publicResult.data.publicUrl,
+        path: storagePath,
+        mediaType: mediaType
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Advertisement media upload error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to upload advertisement media."
+      });
+
+    }
+
+  }
+);
+
+// =====================================
 // CUSTOMER ORDERS
 // SERVER-SIDE PRICE CALCULATION
 // =====================================
