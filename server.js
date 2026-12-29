@@ -3443,6 +3443,46 @@ app.post(
 );
 
 // =====================================
+// ADMIN: GET ALL ADVERTISEMENTS
+// =====================================
+
+app.get(
+  "/api/admin/advertisements",
+  verifyPiUser,
+  adminOnly,
+  async (req, res) => {
+
+    try {
+
+      const result = await pool.query(`
+        SELECT *
+        FROM advertisements
+        ORDER BY display_order ASC, created_at DESC
+      `);
+
+      return res.status(200).json({
+        success: true,
+        count: result.rows.length,
+        advertisements: result.rows
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Get advertisements error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to retrieve advertisements."
+      });
+
+    }
+
+  }
+);
+// =====================================
 // CUSTOMER ORDERS
 // SERVER-SIDE PRICE CALCULATION
 // =====================================
