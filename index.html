@@ -4565,138 +4565,164 @@ async function updateCustomerOrderStatus(orderId, status) {
 
 let adminProducts = [];
 
-
 // =====================================
-// RENDER ADMIN PRODUCTS
+// RENDER ADMIN ADVERTISEMENTS
 // =====================================
 
-async function renderAdminProducts() {
+async function renderAdminAdvertisements() {
 
   const container =
-    document.getElementById("adminProductsList");
+    document.getElementById("adminAdvertisementsList");
 
   if (!container) return;
 
-  container.innerHTML = "<p>Loading products...</p>";
+  container.innerHTML = "<p>Loading advertisements...</p>";
 
   try {
 
     const result =
-      await apiRequest("/api/admin/products");
+      await apiRequest("/api/admin/advertisements");
 
-    adminProducts = Array.isArray(result)
-      ? result
-      : (Array.isArray(result.products)
-          ? result.products
-          : []);
+    const advertisements =
+      Array.isArray(result)
+        ? result
+        : (Array.isArray(result.advertisements)
+            ? result.advertisements
+            : []);
 
     container.innerHTML = "";
 
-    if (adminProducts.length === 0) {
+    if (advertisements.length === 0) {
 
       container.innerHTML =
-        "<p>No products found.</p>";
+        "<p>No advertisements found.</p>";
 
       return;
 
     }
 
-    adminProducts.forEach(function(product) {
+    advertisements.forEach(function(ad) {
 
       const div = document.createElement("div");
 
       div.className = "card";
 
-      // PRODUCT IMAGE
-      const imageUrl =
-        product.image ||
-        product.image_url ||
-        "";
+      // ADVERTISEMENT MEDIA
+      if (ad.media_url) {
 
-      if (imageUrl) {
+        if (ad.media_type === "VIDEO") {
 
-        const image = document.createElement("img");
+          const video = document.createElement("video");
 
-        image.src = imageUrl;
-        image.alt = product.name || "Product image";
+          video.src = ad.media_url;
+          video.controls = true;
+          video.preload = "metadata";
 
-        image.style.width = "100%";
-        image.style.maxWidth = "300px";
-        image.style.height = "220px";
-        image.style.objectFit = "contain";
-        image.style.display = "block";
-        image.style.margin = "0 auto 15px";
-        image.style.borderRadius = "10px";
-        image.style.backgroundColor = "#ffffff";
+          video.style.width = "100%";
+          video.style.maxWidth = "400px";
+          video.style.borderRadius = "10px";
 
-        div.appendChild(image);
+          div.appendChild(video);
+
+        } else {
+
+          const image = document.createElement("img");
+
+          image.src = ad.media_url;
+          image.alt = ad.title || "Advertisement";
+
+          image.style.width = "100%";
+          image.style.maxWidth = "400px";
+          image.style.maxHeight = "250px";
+          image.style.objectFit = "contain";
+          image.style.borderRadius = "10px";
+
+          div.appendChild(image);
+
+        }
 
       }
 
-      // PRODUCT NAME
+      // TITLE
       const title = document.createElement("h3");
 
-      title.textContent = product.name || "Unnamed Product";
+      title.textContent = ad.title || "Untitled Advertisement";
 
       div.appendChild(title);
 
-      // PRODUCT DESCRIPTION
+      // DESCRIPTION
       const description = document.createElement("p");
 
       description.textContent =
-        product.description || "No description available.";
+        ad.description || "No description available.";
 
       div.appendChild(description);
 
-      // PRODUCT PRICE
-      const price = document.createElement("p");
+      // ADVERTISER
+      const advertiser = document.createElement("p");
 
-      price.textContent =
-        "Price: " + formatRWF(Number(product.price || 0));
+      advertiser.textContent =
+        "Advertiser: " + (ad.advertiser_name || "Not specified");
 
-      div.appendChild(price);
+      div.appendChild(advertiser);
 
-      // PRODUCT STATUS
-      const isActive = product.active !== false;
-
+      // STATUS
       const status = document.createElement("p");
 
       status.textContent =
-        isActive ? "Status: ACTIVE" : "Status: INACTIVE";
+        "Status: " + (ad.status || "UNKNOWN");
 
       div.appendChild(status);
 
-      // EDIT BUTTON
-      const editButton = document.createElement("button");
+      // START DATE
+      const start = document.createElement("p");
 
-      editButton.type = "button";
-      editButton.textContent = "✏️ Edit Product";
+      start.textContent =
+        "Starts: " +
+        (ad.start_at
+          ? new Date(ad.start_at).toLocaleString()
+          : "Not specified");
 
-      editButton.addEventListener("click", function() {
+      div.appendChild(start);
 
-        editAdminProduct(product.id);
+      // END DATE
+      const end = document.createElement("p");
 
-      });
+      end.textContent =
+        "Ends: " +
+        (ad.end_at
+          ? new Date(ad.end_at).toLocaleString()
+          : "Not specified");
 
-      div.appendChild(editButton);
+      div.appendChild(end);
 
-      // ACTIVATE / DEACTIVATE BUTTON
-      const toggleButton = document.createElement("button");
+      // CLICK URL
+      if (ad.click_url) {
 
-      toggleButton.type = "button";
+        const link = document.createElement("a");
 
-      toggleButton.textContent =
-        isActive ? "Deactivate Product" : "Activate Product";
+        try {
 
-      toggleButton.style.marginTop = "8px";
+          const url = new URL(ad.click_url);
 
-      toggleButton.addEventListener("click", function() {
+          if (url.protocol === "https:" || url.protocol === "http:") {
 
-        toggleAdminProduct(product.id, !isActive);
+            link.href = url.href;
+            link.textContent = "View Advertisement";
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
 
-      });
+            div.appendChild(link);
 
-      div.appendChild(toggleButton);
+          }
+
+        } catch (error) {
+
+          console.warn("Invalid advertisement URL:", error);
+
+        }
+
+      }
 
       container.appendChild(div);
 
@@ -4704,16 +4730,17 @@ async function renderAdminProducts() {
 
   } catch (error) {
 
-    console.error("Render admin products error:", error);
+    console.error("Render advertisements error:", error);
 
     container.innerHTML =
-      "<p>Could not load products: " +
+      "<p>Could not load advertisements: " +
       error.message +
       "</p>";
 
   }
 
 }
+
 
 
 // =====================================
