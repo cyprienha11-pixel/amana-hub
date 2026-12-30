@@ -4387,7 +4387,8 @@ async function updateSaleStatus(id, status) {
   }
 
 }
-  // =====================================
+
+ // =====================================
 // BUSINESS CUSTOMER ORDERS
 // =====================================
 
@@ -4479,6 +4480,102 @@ async function renderBusinessOrders() {
 
       const piAmount = Number(order.pi_amount || 0);
 
+      // =====================================
+      // FULFILLMENT ACTION BUTTONS
+      // =====================================
+
+      let fulfillmentActionsHTML = "";
+
+      if (fulfillmentStatus === "PENDING") {
+
+        fulfillmentActionsHTML = `
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','CONFIRMED')">
+            🟢 CONFIRM
+          </button>
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','REJECTED')">
+            🔴 REJECT
+          </button>
+
+        `;
+
+      } else if (fulfillmentStatus === "CONFIRMED") {
+
+        fulfillmentActionsHTML = `
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','PROCESSING')">
+            🔵 PROCESS
+          </button>
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','REJECTED')">
+            🔴 REJECT
+          </button>
+
+        `;
+
+      } else if (fulfillmentStatus === "PROCESSING") {
+
+        fulfillmentActionsHTML = `
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','COMPLETED')">
+            ✅ COMPLETE
+          </button>
+
+          <button
+            type="button"
+            onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','REJECTED')">
+            🔴 REJECT
+          </button>
+
+        `;
+
+      } else if (fulfillmentStatus === "COMPLETED") {
+
+        fulfillmentActionsHTML = `
+
+          <p style="color:green; font-weight:bold;">
+            ✅ Order successfully completed.
+          </p>
+
+        `;
+
+      } else if (fulfillmentStatus === "REJECTED") {
+
+        fulfillmentActionsHTML = `
+
+          <p style="color:red; font-weight:bold;">
+            ❌ This order has been rejected.
+          </p>
+
+        `;
+
+      } else {
+
+        fulfillmentActionsHTML = `
+
+          <p>
+            No actions available for this fulfillment status.
+          </p>
+
+        `;
+
+      }
+
+      // =====================================
+      // PI PAYMENT DETAILS
+      // =====================================
+
       const paymentDetailsHTML = `
 
         <hr>
@@ -4511,6 +4608,10 @@ async function renderBusinessOrders() {
         </p>
 
       `;
+
+      // =====================================
+      // ORDER CARD
+      // =====================================
 
       div.innerHTML = `
 
@@ -4552,29 +4653,7 @@ async function renderBusinessOrders() {
 
         <h4>Update Fulfillment Status</h4>
 
-        <button
-          type="button"
-          onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','CONFIRMED')">
-          🟢 CONFIRM
-        </button>
-
-        <button
-          type="button"
-          onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','PROCESSING')">
-          🔵 PROCESS
-        </button>
-
-        <button
-          type="button"
-          onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','COMPLETED')">
-          ✅ COMPLETE
-        </button>
-
-        <button
-          type="button"
-          onclick="updateCustomerOrderStatus('${escapeHTML(order.id)}','REJECTED')">
-          🔴 REJECT
-        </button>
+        ${fulfillmentActionsHTML}
 
       `;
 
@@ -4593,7 +4672,8 @@ async function renderBusinessOrders() {
 
   }
 
-}
+} 
+
 
 // =====================================
 // SEARCH CUSTOMER ORDERS
