@@ -4172,6 +4172,56 @@ app.patch(
 );
 
 // =====================================
+// ADMIN: GET ALL CUSTOMER ORDERS
+// =====================================
+
+app.get(
+  "/api/admin/orders",
+  verifyPiUser,
+  adminOnly,
+  async (req, res) => {
+
+    try {
+
+      console.log(
+        "ADMIN ORDERS REQUEST:",
+        req.piUser.username
+      );
+
+      const result = await pool.query(
+        `SELECT *,
+                customer AS customer_name
+         FROM customer_orders
+         ORDER BY created_at DESC`
+      );
+
+      console.log(
+        "ADMIN ORDERS SUCCESS:",
+        result.rows.length
+      );
+
+      return res.status(200).json({
+        success: true,
+        orders: result.rows
+      });
+
+    } catch (error) {
+
+      console.error(
+        "Get admin customer orders error:",
+        error.message
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: "Failed to load customer orders."
+      });
+
+    }
+  }
+);
+
+// =====================================
 // ADMIN: UPDATE CUSTOMER ORDER
 // FULFILLMENT STATUS
 // WITH STRICT STATUS TRANSITIONS
