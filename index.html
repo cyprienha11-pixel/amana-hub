@@ -5882,7 +5882,263 @@ document.addEventListener("DOMContentLoaded", async function() {
 
   console.log("AMANA HUB initialized.");
 });
+// =====================================
+// AMANA HUB HOME PAGE ADVERTISEMENTS
+// AUTO SLIDESHOW
+// =====================================
 
+let homeAdvertisementTimer = null;
+let homeAdvertisementsData = [];
+let currentHomeAdvertisementIndex = 0;
+
+
+// LOAD ACTIVE ADVERTISEMENTS
+async function loadHomeAdvertisements() {
+
+  const container =
+    document.getElementById("homeAdvertisements");
+
+  const content =
+    document.getElementById("homeAdvertisementsContent");
+
+  if (!container || !content) return;
+
+  try {
+
+    const response = await fetch(
+      `${BACKEND_URL}/api/advertisements/active`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || data.success !== true) {
+      throw new Error("Failed to load advertisements.");
+    }
+
+    homeAdvertisementsData =
+      Array.isArray(data.advertisements)
+        ? data.advertisements
+        : [];
+
+    if (homeAdvertisementTimer) {
+      clearTimeout(homeAdvertisementTimer);
+      homeAdvertisementTimer = null;
+    }
+
+    if (homeAdvertisementsData.length === 0) {
+
+      container.style.display = "none";
+      content.innerHTML = "";
+
+      return;
+    }
+
+    container.style.display = "block";
+
+    currentHomeAdvertisementIndex = 0;
+
+    showHomeAdvertisement();
+
+  } catch (error) {
+
+    console.error(
+      "HOME ADVERTISEMENTS ERROR:",
+      error
+    );
+
+    container.style.display = "none";
+
+  }
+
+}
+
+
+// DISPLAY ONE ADVERTISEMENT
+function showHomeAdvertisement() {
+
+  const container =
+    document.getElementById("homeAdvertisements");
+
+  const content =
+    document.getElementById("homeAdvertisementsContent");
+
+  if (!container || !content) return;
+
+  if (homeAdvertisementsData.length === 0) {
+    container.style.display = "none";
+    return;
+  }
+
+  if (homeAdvertisementTimer) {
+    clearTimeout(homeAdvertisementTimer);
+    homeAdvertisementTimer = null;
+  }
+
+  const ad =
+    homeAdvertisementsData[
+      currentHomeAdvertisementIndex
+    ];
+
+  content.innerHTML = "";
+
+  const card = document.createElement("div");
+
+  card.style.cssText = `
+    background:#ffffff;
+    border-radius:12px;
+    padding:10px;
+    text-align:center;
+    box-shadow:0 2px 8px rgba(0,0,0,0.15);
+  `;
+
+  const title = document.createElement("h3");
+
+  title.textContent = ad.title || "Advertisement";
+
+  card.appendChild(title);
+
+
+  // ADVERTISEMENT IMAGE OR VIDEO
+  let media;
+
+  if (ad.media_type === "VIDEO") {
+
+    media = document.createElement("video");
+
+    media.autoplay = true;
+    media.muted = true;
+    media.loop = false;
+    media.playsInline = true;
+    media.controls = true;
+
+    media.style.cssText = `
+      width:100%;
+      max-height:350px;
+      object-fit:contain;
+      border-radius:10px;
+      background:#000;
+    `;
+
+    media.addEventListener("ended", function() {
+      nextHomeAdvertisement();
+    });
+
+  } else {
+
+    media = document.createElement("img");
+
+    media.style.cssText = `
+      width:100%;
+      max-height:350px;
+      object-fit:contain;
+      border-radius:10px;
+    `;
+
+  }
+
+  media.src = ad.media_url;
+
+  card.appendChild(media);
+
+
+  // ADVERTISEMENT DESCRIPTION
+  if (ad.description) {
+
+    const description =
+      document.createElement("p");
+
+    description.textContent = ad.description;
+
+    card.appendChild(description);
+
+  }
+
+
+  // ADVERTISER NAME
+  if (ad.advertiser_name) {
+
+    const advertiser =
+      document.createElement("small");
+
+    advertiser.textContent =
+      "Advertiser: " + ad.advertiser_name;
+
+    card.appendChild(advertiser);
+
+  }
+
+
+  // OPTIONAL ADVERTISEMENT LINK
+  if (ad.click_url) {
+
+    const link =
+      document.createElement("a");
+
+    link.href = ad.click_url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Learn More";
+
+    link.style.cssText = `
+      display:block;
+      margin-top:10px;
+      font-weight:bold;
+    `;
+
+    card.appendChild(link);
+
+  }
+
+
+  content.appendChild(card);
+
+
+  // AUTOMATIC SLIDESHOW
+  if (ad.media_type === "VIDEO") {
+
+    homeAdvertisementTimer = setTimeout(
+      nextHomeAdvertisement,
+      30000
+    );
+
+    media.play().catch(function(error) {
+
+      console.warn(
+        "Advertisement autoplay blocked:",
+        error
+      );
+
+    });
+
+  } else {
+
+    homeAdvertisementTimer = setTimeout(
+      nextHomeAdvertisement,
+      8000
+    );
+
+  }
+
+}
+
+
+// NEXT ADVERTISEMENT
+function nextHomeAdvertisement() {
+
+  if (homeAdvertisementsData.length <= 1) return;
+
+  currentHomeAdvertisementIndex++;
+
+  if (
+    currentHomeAdvertisementIndex >=
+    homeAdvertisementsData.length
+  ) {
+    currentHomeAdvertisementIndex = 0;
+  }
+
+  showHomeAdvertisement();
+
+}
 </script>
 
 
