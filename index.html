@@ -1747,6 +1747,14 @@ function showView(viewId) {
   window.scrollTo(0, 0);
 
 
+  // LOAD HOME PAGE ADVERTISEMENTS
+  if (viewId === "homeView") {
+
+    loadHomeAdvertisements();
+
+  }
+
+
   if (viewId === "marketplaceView") {
 
     loadProductsFromNeon();
@@ -1783,7 +1791,7 @@ function showView(viewId) {
 
   }
 
-}    
+}
 
 // =====================================
 // PI NETWORK LOGIN
