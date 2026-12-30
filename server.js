@@ -1542,21 +1542,24 @@ async function getFreshPiPriceSnapshot() {
     cached: false
   };
 }
-
 // =====================================
 // PI INCOMPLETE PAYMENT RECOVERY
 // SECURE SERVER-SIDE COMPLETION
+// AUTHENTICATED PI USER
 // =====================================
 
-app.post("/api/payments/incomplete", async (req, res) => {
+app.post(
+  "/api/payments/incomplete",
+  verifyPiUser,
+  async (req, res) => {
 
-  let client;
-  let transactionStarted = false;
+    let client;
+    let transactionStarted = false;
 
-  try {
+    try {
 
-    const { paymentId } = req.body || {};
-
+      const { paymentId } = req.body || {};
+      
     // =====================================
     // INCOMPLETE PAYMENT DIAGNOSTICS
     // =====================================
