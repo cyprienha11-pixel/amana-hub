@@ -4172,54 +4172,24 @@ app.patch(
 );
 
 // =====================================
-// ADMIN CUSTOMER ORDERS
+// ADMIN: UPDATE CUSTOMER ORDER
+// FULFILLMENT STATUS
+// WITH STRICT STATUS TRANSITIONS
 // =====================================
 
-// Admin: Get all customer orders
-app.get(
-  "/api/admin/orders",
-  verifyPiUser,
-  adminOnly,
-  async (req, res) => {
-    try {
-
-      const result = await pool.query(
-        `SELECT *,
-         customer AS customer_name
-         FROM customer_orders
-         ORDER BY created_at DESC`
-      );
-
-      return res.json({
-        success: true,
-        orders: result.rows
-      });
-
-    } catch (error) {
-
-      console.error(
-        "Admin orders error:",
-        error.message
-      );
-
-      return res.status(500).json({
-        success: false,
-        error: "Failed to load customer orders"
-      });
-
-    }
-  }
-);
-
-// Admin: Update customer order fulfillment status
 app.patch(
   "/api/admin/orders/:id/status",
   verifyPiUser,
   adminOnly,
   async (req, res) => {
+
     try {
+
       const { id } = req.params;
-      const { status } = req.body;
+
+      const status = String(
+        req.body.status || ""
+      ).trim().toUpperCase();
 
       const allowedStatuses = [
         "CONFIRMED",
@@ -4231,13 +4201,18 @@ app.patch(
       if (!allowedStatuses.includes(status)) {
         return res.status(400).json({
           success: false,
-          error: "Invalid fulfillment status"
+          error: "Invalid fulfillment status."
         });
       }
 
-      // Get existing order information
+      // GET EXISTING ORDER
+
       const previousOrder = await pool.query(
-        `SELECT id, payment_status, fulfillment_status, pi_user_id
+        `SELECT
+           id,
+           payment_status,
+           fulfillment_status,
+           pi_user_id
          FROM customer_orders
          WHERE id = $1`,
         [id]
@@ -4246,24 +4221,75 @@ app.patch(
       if (previousOrder.rows.length === 0) {
         return res.status(404).json({
           success: false,
-          error: "Order not found"
+          error: "Order not found."
         });
       }
 
-      const oldStatus =
-        previousOrder.rows[0].fulfillment_status;
+      const order = previousOrder.rows[0];
+
+      const oldStatus = String(
+        order.fulfillment_status || "PENDING"
+      ).trim().toUpperCase();
 
       const paymentStatus = String(
-        previousOrder.rows[0].payment_status || ""
+        order.payment_status || ""
       ).trim().toUpperCase();
 
       console.log("ORDER STATUS UPDATE:", {
         id,
+        oldStatus,
         paymentStatus,
         requestedStatus: status
       });
 
-      // Payment must be completed before processing
+      // TERMINAL STATUS PROTECTION
+
+      if (
+        oldStatus === "COMPLETED" ||
+        oldStatus === "REJECTED"
+      ) {
+        return res.status(409).json({
+          success: false,
+          error: `This order is already ${oldStatus} and cannot be changed.`,
+          current_status: oldStatus
+        });
+      }
+
+      // DEFINE ALLOWED TRANSITIONS
+
+      const allowedTransitions = {
+        PENDING: [
+          "CONFIRMED",
+          "REJECTED"
+        ],
+
+        CONFIRMED: [
+          "PROCESSING",
+          "REJECTED"
+        ],
+
+        PROCESSING: [
+          "COMPLETED",
+          "REJECTED"
+        ]
+      };
+
+      const nextStatuses =
+        allowedTransitions[oldStatus] || [];
+
+      if (!nextStatuses.includes(status)) {
+        return res.status(409).json({
+          success: false,
+          error: `Invalid order transition: ${oldStatus} to ${status}.`,
+          current_status: oldStatus,
+          requested_status: status,
+          allowed_next_statuses: nextStatuses
+        });
+      }
+
+      // PAYMENT MUST BE COMPLETED
+      // BEFORE CONFIRMING OR PROCESSING
+
       if (
         status !== "REJECTED" &&
         paymentStatus !== "COMPLETED"
@@ -4275,55 +4301,84 @@ app.patch(
         });
       }
 
-      // Update fulfillment status
+      // UPDATE ONLY IF STATUS HAS NOT CHANGED
+      // THIS ALSO PROTECTS AGAINST SIMULTANEOUS UPDATES
+
       const result = await pool.query(
         `UPDATE customer_orders
          SET fulfillment_status = $1
          WHERE id = $2
+         AND COALESCE(
+           NULLIF(UPPER(fulfillment_status), ''),
+           'PENDING'
+         ) = $3
          RETURNING *`,
-        [status, id]
+        [
+          status,
+          id,
+          oldStatus
+        ]
       );
 
       if (result.rows.length === 0) {
-        return res.status(404).json({
+        return res.status(409).json({
           success: false,
-          error: "Order update failed"
+          error: "Order status changed. Please refresh and try again."
         });
       }
 
-      // Create notification only when status changes
+      // CREATE CUSTOMER NOTIFICATION
+
       if (
         oldStatus !== status &&
-        previousOrder.rows[0].pi_user_id
+        order.pi_user_id
       ) {
+
         try {
+
           await pool.query(
             `INSERT INTO customer_notifications
-             (order_id, pi_user_id, notification_type, title, message)
+             (
+               order_id,
+               pi_user_id,
+               notification_type,
+               title,
+               message
+             )
              VALUES ($1, $2, $3, $4, $5)`,
             [
               id,
-              previousOrder.rows[0].pi_user_id,
+              order.pi_user_id,
               status,
               "Order Status Updated",
               `Your order ${id} is now ${status}.`
             ]
           );
+
         } catch (notificationError) {
+
           console.error(
             "Customer notification error:",
             notificationError.message
           );
+
         }
       }
 
-      return res.json({
+      console.log("ORDER STATUS UPDATED SUCCESSFULLY:", {
+        id,
+        previousStatus: oldStatus,
+        newStatus: status
+      });
+
+      return res.status(200).json({
         success: true,
-        message: "Order fulfillment status updated successfully",
+        message: "Order fulfillment status updated successfully.",
         order: result.rows[0]
       });
 
     } catch (error) {
+
       console.error(
         "Update order fulfillment status error:",
         error.message
@@ -4331,9 +4386,11 @@ app.patch(
 
       return res.status(500).json({
         success: false,
-        error: "Failed to update order fulfillment status"
+        error: "Failed to update order fulfillment status."
       });
+
     }
+
   }
 );
 
