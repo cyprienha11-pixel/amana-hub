@@ -207,11 +207,32 @@ hr{
   <div class="card">
     <h2>🏠 Home</h2>
     <p id="welcomeMessage">Welcome to AMANA HUB</p>
+    <!-- ===================================== -->
+<!-- AMANA HUB HOME PAGE ADVERTISEMENTS -->
+<!-- ===================================== -->
+
+<div
+  id="homeAdvertisements"
+  style="
+    display:none;
+    width:100%;
+    margin:15px 0;
+    overflow:hidden;
+    border-radius:12px;
+  "
+>
+  <h3 style="text-align:center;">
+    📢 AMANA HUB ADVERTISEMENTS
+  </h3>
+
+  <div id="homeAdvertisementsContent"></div>
+
+</div>
 
     <button onclick="showView('marketplaceView')">
       🛒 Marketplace
     </button>
-
+    
     <button onclick="showView('ordersView')">
       📦 My Orders
     </button>
