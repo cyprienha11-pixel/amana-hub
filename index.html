@@ -1281,8 +1281,30 @@ async function apiRequest(path, options = {}) {
     ...(options.headers || {})
   };
 
-  if (options.body instanceof FormData) {
+  let requestBody = options.body;
+
+  // HANDLE FORMDATA
+  if (requestBody instanceof FormData) {
+
     delete headers["Content-Type"];
+
+  }
+
+  // HANDLE JSON OBJECT
+  else if (
+    requestBody !== undefined &&
+    requestBody !== null &&
+    typeof requestBody === "object" &&
+    (
+      Object.getPrototypeOf(requestBody) === Object.prototype ||
+      Object.getPrototypeOf(requestBody) === null
+    )
+  ) {
+
+    headers["Content-Type"] = "application/json";
+
+    requestBody = JSON.stringify(requestBody);
+
   }
 
   let response;
@@ -1293,6 +1315,7 @@ async function apiRequest(path, options = {}) {
       BACKEND_URL + path,
       {
         ...options,
+        body: requestBody,
         headers: headers
       }
     );
@@ -1318,7 +1341,8 @@ async function apiRequest(path, options = {}) {
   } catch (error) {
 
     data = {
-      error: responseText ||
+      error:
+        responseText ||
         "Backend returned an empty response."
     };
 
@@ -1329,9 +1353,11 @@ async function apiRequest(path, options = {}) {
     throw new Error(
       "HTTP " + response.status +
       ": " +
-      (data.error ||
-       data.message ||
-       "Unknown backend error.")
+      (
+        data.error ||
+        data.message ||
+        "Unknown backend error."
+      )
     );
 
   }
