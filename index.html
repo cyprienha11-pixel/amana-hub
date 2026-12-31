@@ -2747,8 +2747,8 @@ async function loadMyOrders() {
 
 // =====================================
 // PI PAYMENT DIAGNOSTICS
-// CHECK SPECIFIC ORDER - EVARISTE
-// READ-ONLY VERIFICATION
+// SAFE CANCELLED PAYMENT RECONCILIATION
+// EVARISTE ORDER
 // =====================================
 
 async function diagnoseLatestApprovedPayment() {
@@ -2773,6 +2773,8 @@ async function diagnoseLatestApprovedPayment() {
       orderId +
       "\n\nContacting Pi Server...";
 
+    // STEP 1: READ-ONLY DIAGNOSTICS
+
     const result = await apiRequest("/api/payments/diagnose", {
       method: "POST",
       body: {
@@ -2782,21 +2784,112 @@ async function diagnoseLatestApprovedPayment() {
 
     output.textContent = JSON.stringify(result, null, 2);
 
-    if (result.success && result.readOnly) {
-      output.textContent +=
-        "\n\n✅ READ-ONLY DIAGNOSTICS COMPLETED.";
+    if (!result.success || !result.readOnly) {
+      throw new Error("Payment diagnostics could not be verified.");
     }
+
+    // STEP 2: VERIFY IDENTITY AND AMOUNT
+
+    if (
+      result.identityVerified !== true ||
+      result.amountVerified !== true
+    ) {
+      throw new Error(
+        "Payment identity or amount verification failed. No changes were made."
+      );
+    }
+
+    const piStatus = result.piPaymentStatus || {};
+
+    // STEP 3: CHECK WHETHER PAYMENT WAS CANCELLED
+
+    const isCancelled =
+      piStatus.cancelled === true ||
+      piStatus.user_cancelled === true;
+
+    if (!isCancelled) {
+
+      output.textContent +=
+        "\n\nNo confirmed cancellation found. Database unchanged.";
+
+      return;
+    }
+
+    // NEVER RECONCILE A COMPLETED PAYMENT
+
+    if (
+      piStatus.developer_completed === true ||
+      piStatus.transaction_verified === true ||
+      result.transactionVerified === true
+    ) {
+      output.textContent +=
+        "\n\nA completed or verified transaction was detected. No changes made.";
+
+      return;
+    }
+
+    // STEP 4: REQUEST USER CONFIRMATION
+
+    const confirmed = confirm(
+      "Pi Server has confirmed that this payment was cancelled.\n\n" +
+      "Order: " + orderId +
+      "\n\nDo you want to synchronize the cancellation with AMANA HUB database?"
+    );
+
+    if (!confirmed) {
+
+      output.textContent +=
+        "\n\nCancellation synchronization was not performed.";
+
+      return;
+    }
+
+    output.textContent +=
+      "\n\nSynchronizing confirmed cancellation with database...";
+
+    // STEP 5: SERVER-SIDE CANCELLATION VERIFICATION
+
+    const cancellation = await apiRequest(
+      "/api/payments/cancel",
+      {
+        method: "POST",
+        body: {
+          paymentId: result.paymentId
+        }
+      }
+    );
+
+    if (
+      !cancellation.success ||
+      cancellation.payment_status !== "CANCELLED"
+    ) {
+      throw new Error(
+        cancellation.error ||
+        "Cancellation synchronization failed."
+      );
+    }
+
+    output.textContent =
+      "PAYMENT CANCELLATION VERIFIED\n\n" +
+      "Order ID: " + orderId +
+      "\nPayment ID: " + result.paymentId +
+      "\nDatabase Payment Status: CANCELLED" +
+      "\n\nOld payment ID released successfully." +
+      "\nRefresh My Orders before retrying payment.";
+
+    alert(
+      "Cancellation verified successfully. Refresh My Orders before retrying payment."
+    );
 
   } catch (error) {
 
     console.error("Payment diagnostic error:", error);
 
     output.textContent =
-      "DIAGNOSTIC ERROR: " + error.message;
+      "PAYMENT DIAGNOSTIC ERROR: " + error.message;
 
   }
 }
-
   
 // =====================================
 // RENDER CUSTOMER ORDERS
