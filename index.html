@@ -2745,17 +2745,15 @@ async function loadMyOrders() {
 
 }
 
-
 // =====================================
-// CHECK LATEST APPROVED PAYMENT
+// PI PAYMENT DIAGNOSTICS
+// CHECK SPECIFIC ORDER - EVARISTE
 // READ-ONLY VERIFICATION
 // =====================================
 
 async function diagnoseLatestApprovedPayment() {
 
-  const output = document.getElementById(
-    "paymentDiagnosticResult"
-  );
+  const output = document.getElementById("paymentDiagnosticResult");
 
   if (!output) {
     alert("Payment diagnostic result area not found.");
@@ -2765,66 +2763,24 @@ async function diagnoseLatestApprovedPayment() {
   try {
 
     if (!currentAccessToken || !currentUser) {
-      throw new Error(
-        "Please login with Pi Network first."
-      );
+      throw new Error("Please login with Pi Network first.");
     }
 
-    const orders = window.myCustomerOrders || [];
-
-    // Find the latest order awaiting payment completion
-    const approvedOrders = orders.filter(order => {
-
-      const paymentStatus =
-        order.paymentStatus || order.payment_status;
-
-      return String(paymentStatus).toUpperCase() === "APPROVED";
-
-    });
-
-    if (approvedOrders.length === 0) {
-      throw new Error(
-        "No approved payments found."
-      );
-    }
-
-    // The API returns newest orders first
-    const order = approvedOrders[0];
-
-    const orderId =
-      order.orderId ||
-      order.order_id ||
-      order.id;
-
-    if (!orderId) {
-      throw new Error(
-        "Order ID could not be identified."
-      );
-    }
+    const orderId = "ORDER-1797946909053-63ef748c";
 
     output.textContent =
-      "Checking payment for:\n" +
+      "Checking Evariste's payment:\n" +
       orderId +
       "\n\nContacting Pi Server...";
 
-    const result = await apiRequest(
-      "/api/payments/diagnose",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          orderId: orderId
-        })
+    const result = await apiRequest("/api/payments/diagnose", {
+      method: "POST",
+      body: {
+        orderId: orderId
       }
-    );
+    });
 
-    output.textContent = JSON.stringify(
-      result,
-      null,
-      2
-    );
+    output.textContent = JSON.stringify(result, null, 2);
 
     if (result.success && result.readOnly) {
       output.textContent +=
@@ -2833,17 +2789,14 @@ async function diagnoseLatestApprovedPayment() {
 
   } catch (error) {
 
-    console.error(
-      "Payment diagnostic error:",
-      error
-    );
+    console.error("Payment diagnostic error:", error);
 
     output.textContent =
       "DIAGNOSTIC ERROR: " + error.message;
 
   }
-
 }
+
   
 // =====================================
 // RENDER CUSTOMER ORDERS
