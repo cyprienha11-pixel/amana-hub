@@ -1939,7 +1939,7 @@ app.post(
 
 // =====================================
 // PI PAYMENT DIAGNOSTICS
-// READ-ONLY VERIFICATION
+// STRICT READ-ONLY VERIFICATION
 // =====================================
 
 app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
@@ -2012,22 +2012,38 @@ app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
       Math.round(Number(piPayment.amount) * 10000000) ===
       Math.round(Number(order.pi_amount) * 10000000);
 
+    // VERIFY BLOCKCHAIN TRANSACTION
+    const transactionVerified =
+      piPayment.status?.transaction_verified === true &&
+      piPayment.transaction?.verified === true &&
+      Boolean(piPayment.transaction?.txid);
+
     return res.json({
+
       success: true,
       readOnly: true,
+
       orderId: order.id,
       paymentId: order.payment_id,
+
       identityVerified: identityValid,
       amountVerified: amountValid,
-      transactionVerified: Boolean(piPayment.transaction?.txid),
+
+      transactionVerified: transactionVerified,
+
       piPaymentStatus: piPayment.status || null,
+
       txid: piPayment.transaction?.txid || null,
+
       database: {
         orderStatus: order.status,
         paymentStatus: order.payment_status,
         fulfillmentStatus: order.fulfillment_status
       },
-      message: "READ-ONLY diagnostics completed. No database changes were made."
+
+      message:
+        "READ-ONLY diagnostics completed. No database changes were made."
+
     });
 
   } catch (error) {
