@@ -2062,6 +2062,7 @@ app.post("/api/payments/diagnose", verifyPiUser, async (req, res) => {
 // =====================================
 // PI PAYMENT APPROVAL
 // SECURE CUSTOMER ORDER VALIDATION
+// WITH CANCELLATION SYNCHRONIZATION
 // =====================================
 
 app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
@@ -2082,33 +2083,27 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // GET PAYMENT DETAILS FROM PI SERVER
-    console.log("PI APPROVAL: Payment ID received:", Boolean(paymentId));
-    console.log("PI APPROVAL: API key configured:", Boolean(PI_API_KEY));
+    // =====================================
+    // 1. GET PAYMENT FROM PI SERVER
+    // =====================================
 
     const paymentResponse = await fetch(
       `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}`,
       {
         headers: {
           Authorization: `Key ${PI_API_KEY}`
-        }
+        },
+        signal: AbortSignal.timeout(15000)
       }
     );
 
     const piPayment = await paymentResponse.json().catch(() => ({}));
 
-    console.log("PI PAYMENT LOOKUP:", {
-      httpStatus: paymentResponse.status,
-      success: paymentResponse.ok,
-      hasIdentifier: Boolean(piPayment.identifier),
-      hasUserUid: Boolean(piPayment.user_uid),
-      hasOrderId: Boolean(piPayment.metadata?.orderId),
-      amount: piPayment.amount,
-      error: piPayment.error || piPayment.message || null
-    });
-
     if (!paymentResponse.ok) {
-      console.error("PI PAYMENT LOOKUP FAILED:", piPayment);
+      console.error("PI PAYMENT LOOKUP FAILED:", {
+        httpStatus: paymentResponse.status,
+        error: piPayment.error || piPayment.message || null
+      });
 
       return res.status(502).json({
         success: false,
@@ -2116,7 +2111,10 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // VERIFY PAYMENT IDENTITY
+    // =====================================
+    // 2. VERIFY PAYMENT IDENTITY
+    // =====================================
+
     if (
       piPayment.identifier !== paymentId ||
       piPayment.user_uid !== req.piUser.uid ||
@@ -2126,16 +2124,6 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       return res.status(403).json({
         success: false,
         error: "Payment identity or order information is invalid."
-      });
-    }
-
-    if (
-      piPayment.status?.cancelled ||
-      piPayment.status?.user_cancelled
-    ) {
-      return res.status(400).json({
-        success: false,
-        error: "This payment has been cancelled."
       });
     }
 
@@ -2152,7 +2140,10 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // LOCK AND VERIFY CUSTOMER ORDER
+    // =====================================
+    // 3. LOCK AND VERIFY CUSTOMER ORDER
+    // =====================================
+
     client = await pool.connect();
 
     await client.query("BEGIN");
@@ -2179,7 +2170,10 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
 
     const order = orderResult.rows[0];
 
-    // VERIFY EXACT PI AMOUNT
+    // =====================================
+    // 4. VERIFY EXACT PI AMOUNT
+    // =====================================
+
     const expectedAmount = Number(order.pi_amount);
 
     if (
@@ -2196,13 +2190,105 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // PREVENT PAYMENT REUSE
-    // ALLOW SAFE RETRY AFTER VERIFIED CANCELLATION
+    // =====================================
+    // 5. NEVER CHANGE A PAID ORDER
+    // =====================================
+
+    if (order.status === "PAID") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.json({
+        success: true,
+        message: "Order is already paid."
+      });
+    }
+
+    if (order.status !== "PENDING") {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.status(409).json({
+        success: false,
+        error: "Order is not available for payment."
+      });
+    }
+
+    if (
+      ![
+        "UNPAID",
+        "APPROVAL_PENDING",
+        "APPROVED",
+        "CANCELLED"
+      ].includes(order.payment_status)
+    ) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+
+      return res.status(409).json({
+        success: false,
+        error: "Order payment status is not valid."
+      });
+    }
+
+    // =====================================
+    // 6. SYNCHRONIZE PI CANCELLATION
+    // =====================================
+
+    const piPaymentCancelled =
+      piPayment.status?.cancelled === true ||
+      piPayment.status?.user_cancelled === true;
+
+    if (piPaymentCancelled) {
+
+      // Do not overwrite another active payment.
+      if (
+        order.payment_id &&
+        order.payment_id !== paymentId &&
+        order.payment_status !== "CANCELLED"
+      ) {
+        await client.query("ROLLBACK");
+        transactionStarted = false;
+
+        return res.status(409).json({
+          success: false,
+          error: "Another payment is already linked to this order."
+        });
+      }
+
+      await client.query(
+        `UPDATE customer_orders
+         SET payment_id = $1,
+             payment_status = 'CANCELLED',
+             payment_updated_at = NOW()
+         WHERE id = $2
+         AND pi_user_id = $3
+         AND status = 'PENDING'`,
+        [paymentId, orderId, req.piUser.uid]
+      );
+
+      await client.query("COMMIT");
+      transactionStarted = false;
+
+      console.log("PI CANCELLATION SYNCHRONIZED:", {
+        orderId,
+        paymentId
+      });
+
+      return res.status(400).json({
+        success: false,
+        cancelled: true,
+        error: "This payment has been cancelled. Start a new Pi payment."
+      });
+    }
+
+    // =====================================
+    // 7. PREVENT PAYMENT REUSE
+    // =====================================
 
     const previousPaymentCancelled =
       order.payment_status === "CANCELLED";
 
-    // PREVENT REUSE OF THE SAME CANCELLED PAYMENT
     if (
       previousPaymentCancelled &&
       order.payment_id === paymentId
@@ -2216,7 +2302,6 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // PREVENT ANOTHER PAYMENT WHILE ONE IS ACTIVE
     if (
       order.payment_id &&
       order.payment_id !== paymentId &&
@@ -2231,57 +2316,39 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // PREVENT PAYMENT AFTER ORDER IS PAID
-    if (order.status === "PAID") {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
-
-      return res.json({
-        success: true,
-        message: "Order is already paid."
-      });
-    }
-
-    // VERIFY ORDER PAYMENT STATUS
-    if (
-      ![
-        "UNPAID",
-        "APPROVAL_PENDING",
-        "APPROVED",
-        "CANCELLED"
-      ].includes(order.payment_status) ||
-      order.status !== "PENDING"
-    ) {
-      await client.query("ROLLBACK");
-      transactionStarted = false;
-
-      return res.status(409).json({
-        success: false,
-        error: "Order is not available for payment."
-      });
-    }
+    // =====================================
+    // 8. CHECK PI APPROVAL STATUS
+    // =====================================
 
     const alreadyApproved =
       piPayment.status?.developer_approved === true;
 
-    // SAVE PAYMENT ID BEFORE APPROVAL
+    // =====================================
+    // 9. SAVE PAYMENT BEFORE APPROVAL
+    // =====================================
+
     await client.query(
       `UPDATE customer_orders
        SET payment_id = $1,
            payment_status = $2,
            payment_updated_at = NOW()
-       WHERE id = $3`,
+       WHERE id = $3
+       AND pi_user_id = $4`,
       [
         paymentId,
         alreadyApproved ? "APPROVED" : "APPROVAL_PENDING",
-        orderId
+        orderId,
+        req.piUser.uid
       ]
     );
 
     await client.query("COMMIT");
     transactionStarted = false;
 
-    // IDEMPOTENT APPROVAL
+    // =====================================
+    // 10. IDEMPOTENT APPROVAL
+    // =====================================
+
     if (alreadyApproved) {
       return res.json({
         success: true,
@@ -2289,8 +2356,9 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // APPROVE PAYMENT THROUGH PI SERVER
-    // VERIFY APPROVAL RESPONSE
+    // =====================================
+    // 11. APPROVE THROUGH PI SERVER
+    // =====================================
 
     const approvalResponse = await fetch(
       `${PI_API_BASE}/payments/${encodeURIComponent(paymentId)}/approve`,
@@ -2306,9 +2374,8 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
 
     const approvalData = await approvalResponse.json().catch(() => ({}));
 
-    // CHECK PI SERVER RESPONSE
     if (!approvalResponse.ok) {
-      console.error("Pi approval error:", {
+      console.error("PI APPROVAL FAILED:", {
         httpStatus: approvalResponse.status,
         error: approvalData.error || approvalData.message || null
       });
@@ -2319,10 +2386,33 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // VERIFY PI SERVER CONFIRMED APPROVAL
+    // =====================================
+    // 12. VERIFY APPROVAL RESPONSE
+    // =====================================
+
+    if (
+      approvalData.status?.cancelled === true ||
+      approvalData.status?.user_cancelled === true
+    ) {
+      await pool.query(
+        `UPDATE customer_orders
+         SET payment_status = 'CANCELLED',
+             payment_updated_at = NOW()
+         WHERE id = $1
+         AND payment_id = $2
+         AND status = 'PENDING'`,
+        [orderId, paymentId]
+      );
+
+      return res.status(400).json({
+        success: false,
+        cancelled: true,
+        error: "Pi Server reports that this payment was cancelled."
+      });
+    }
+
     if (approvalData.status?.developer_approved !== true) {
-      console.error("Pi approval not confirmed:", {
-        hasStatus: Boolean(approvalData.status),
+      console.error("PI APPROVAL NOT CONFIRMED:", {
         developerApproved:
           approvalData.status?.developer_approved ?? null
       });
@@ -2333,15 +2423,28 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
       });
     }
 
-    // SAVE APPROVED STATUS ONLY AFTER PI CONFIRMATION
-    await pool.query(
+    // =====================================
+    // 13. SAVE APPROVED STATUS
+    // ONLY AFTER PI CONFIRMATION
+    // =====================================
+
+    const updateResult = await pool.query(
       `UPDATE customer_orders
        SET payment_status = 'APPROVED',
            payment_updated_at = NOW()
        WHERE id = $1
-       AND payment_id = $2`,
+       AND payment_id = $2
+       AND status = 'PENDING'
+       AND payment_status = 'APPROVAL_PENDING'`,
       [orderId, paymentId]
     );
+
+    if (updateResult.rowCount === 0) {
+      return res.status(409).json({
+        success: false,
+        error: "Payment approval was received, but the order status changed. Please run payment diagnostics."
+      });
+    }
 
     return res.json({
       success: true,
@@ -2349,12 +2452,13 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
     });
 
   } catch (error) {
+
     if (client && transactionStarted) {
       await client.query("ROLLBACK").catch(() => {});
     }
 
     console.error(
-      "Payment approval error:",
+      "PAYMENT APPROVAL ERROR:",
       error.message
     );
 
@@ -2364,9 +2468,11 @@ app.post("/api/payments/approve", verifyPiUser, async (req, res) => {
     });
 
   } finally {
+
     if (client) {
       client.release();
     }
+
   }
 });
 
